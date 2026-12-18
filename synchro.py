@@ -1,0 +1,216 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["numpy", "matplotlib"]
+# ///
+"""SynchroShoulder V1: target scapulohumeral rhythm -> conjugate noncircular pitch curves
+for the planetary transmission (sun grounded to torso, carrier = scapula, planet = humerus).
+
+Run:  uv run synchro.py                     # synthetic rhythm
+      uv run synchro.py --rhythm my.csv     # CSV columns: theta_deg, st_deg (header row)
+
+Kinematics (all angles from arm hanging at rest):
+  theta = humerothoracic elevation (what you see), ST = scapular upward rotation = carrier angle,
+  GH = theta - ST = planet rotation relative to carrier.
+  Sun grounded => in the carrier frame the sun turns by -ST while the planet turns by GH.
+  Rolling without slip at the contact point: r_sun dST = r_planet dGH, and r_sun + r_planet = a.
+  So ratio i = dGH/dST = r_sun / r_planet  ->  r_sun = a*i/(1+i),  r_planet = a/(1+i).
+"""
+import argparse
+from pathlib import Path
+
+import numpy as np
+
+
+def synthetic_rhythm(theta, st_max, setting, floor):
+    """ST(theta). Scapular rate ramps from floor*plateau up to plateau over the setting phase,
+    scaled so ST(180) = st_max. shortcut: synthetic shape, swap in published or sensor data via --rhythm."""
+    x = np.clip(theta / setting, 0, 1)
+    shape = floor + (1 - floor) * x * x * (3 - 2 * x)
+    st = np.concatenate([[0], np.cumsum((shape[1:] + shape[:-1]) / 2 * np.diff(theta))])
+    return st * st_max / st[-1]
+
+
+def load_rhythm(path, theta):
+    data = np.loadtxt(path, delimiter=",", skiprows=1)
+    th, st = data[:, 0], data[:, 1]
+    if not (np.diff(th) > 0).all():
+        raise ValueError(f"{path}: theta_deg must be strictly increasing")
+    if th[0] > theta[0] or th[-1] < theta[-1]:
+        raise ValueError(f"{path}: theta_deg must cover {theta[0]}..{theta[-1]} deg")
+    return np.interp(theta, th, st) - np.interp(theta[0], th, st)
+
+
+def design(theta, st, a, min_radius):
+    gh = theta - st
+    rate = np.gradient(st, theta)  # dST/dtheta
+    if not ((rate > 0) & (rate < 1)).all():
+        bad = theta[(rate <= 0) | (rate >= 1)]
+        raise ValueError(
+            f"scapular rate dST/dtheta must stay strictly between 0 and 1 (fails at theta={bad[0]:.1f} deg). "
+            "Rate 0 means the scapula is still while the arm moves: impossible with a grounded sun "
+            "(planet radius would be zero).")
+    i = (1 - rate) / rate
+    r_s = a * i / (1 + i)
+    r_p = a - r_s
+    if min(r_s.min(), r_p.min()) < min_radius:
+        raise ValueError(f"pitch radius drops to {min(r_s.min(), r_p.min()):.2f} mm (< {min_radius} mm): "
+                         "ratio too extreme for this center distance; raise --floor or --center-distance")
+    u =np.radians(st)            # sun body polar angle of the contact point
+    v = np.pi - np.radians(gh)    # planet body polar angle of the contact point
+    return dict(theta=theta, st=st, gh=gh, i=i, r_s=r_s, r_p=r_p, u=u, v=v, a=a)
+
+
+def arc_length(r, ang):
+    rm = (r[1:] + r[:-1]) / 2
+    return np.concatenate([[0], np.cumsum(np.hypot(np.diff(r), rm * np.abs(np.diff(ang))))])
+
+
+def curvature(r, ang):
+    """Signed curvature of a polar curve; negative = concave (risk of interference for external mesh)."""
+    d1 = np.gradient(r, ang)
+    d2 = np.gradient(d1, ang)
+    return (r**2 + 2 * d1**2 - r * d2) / (r**2 + d1**2) ** 1.5
+
+
+def check(d):
+    """Conjugacy self-check: no-slip rolling means equal arc length rolled on both curves at every step."""
+    Ls, Lp = arc_length(d["r_s"], d["u"]), arc_length(d["r_p"], d["v"])
+    err = np.abs(Ls - Lp).max() / Ls[-1]
+    assert err < 1e-3, f"pitch curves not conjugate: arc-length mismatch {err:.2e}"
+    assert np.allclose(d["r_s"] + d["r_p"], d["a"]), "center distance not constant"
+    gh_back = np.degrees(np.concatenate([[0], np.cumsum(np.diff(d["u"]) * (d["i"][1:] + d["i"][:-1]) / 2)]))
+    assert np.abs(gh_back - d["gh"]).max() < 0.5, "integrating the ratio does not reproduce GH"
+    return Ls[-1], err
+
+
+def polar_xy(r, ang):
+    return np.c_[r * np.cos(ang), r * np.sin(ang)]
+
+
+def save_outputs(d, out, module):
+    out.mkdir(exist_ok=True)
+    L, err = check(d)
+    for name, r, ang in (("sun", d["r_s"], d["u"]), ("planet", d["r_p"], d["v"])):
+        xy = polar_xy(r, ang)
+        np.savetxt(out / f"{name}_pitch.csv", np.c_[np.degrees(ang), r, xy], delimiter=",",
+                   header="polar_deg,r_mm,x_mm,y_mm", comments="", fmt="%.5f")
+    np.savetxt(out / "profile.csv", np.c_[d["theta"], d["st"], d["gh"], d["i"], d["r_s"], d["r_p"]],
+               delimiter=",", header="theta_deg,st_deg,gh_deg,ratio_gh_per_st,r_sun_mm,r_planet_mm",
+               comments="", fmt="%.5f")
+    ks, kp = curvature(d["r_s"], d["u"]), curvature(d["r_p"], d["v"])
+    print(f"center distance       {d['a']:.1f} mm")
+    print(f"ST range              0 -> {d['st'][-1]:.1f} deg (sun sector used)")
+    print(f"GH range              0 -> {d['gh'][-1]:.1f} deg (planet sector used)")
+    print(f"overall GH:ST         {d['gh'][-1] / d['st'][-1]:.2f} : 1")
+    print(f"local ratio GH/ST     {d['i'].min():.2f} .. {d['i'].max():.2f}")
+    print(f"sun radius            {d['r_s'].min():.2f} .. {d['r_s'].max():.2f} mm")
+    print(f"planet radius         {d['r_p'].min():.2f} .. {d['r_p'].max():.2f} mm")
+    print(f"pitch arc length      {L:.2f} mm  (~{L / (np.pi * module):.1f} teeth at module {module})")
+    print(f"conjugacy check       OK (arc mismatch {err:.1e})")
+    for name, k in (("sun", ks), ("planet", kp)):
+        if (k < 0).any():
+            print(f"WARNING {name} pitch curve is concave over {100 * (k < 0).mean():.0f}% of its arc: check tooth interference in CAD")
+
+
+def plot_design(d, out):
+    import matplotlib.pyplot as plt
+    fig, ax = plt.subplots(2, 2, figsize=(11, 8))
+    t = d["theta"]
+    ax[0, 0].plot(t, d["st"], label="ST (scapula / carrier)")
+    ax[0, 0].plot(t, d["gh"], label="GH (arm rel. scapula / planet)")
+    ax[0, 0].set(xlabel="arm elevation theta (deg)", ylabel="deg", title="Target rhythm")
+    ax[0, 0].legend()
+    ax[0, 1].plot(t, d["i"])
+    ax[0, 1].set(xlabel="theta (deg)", ylabel="dGH/dST", title="Local transmission ratio")
+    ax[1, 0].plot(t, d["r_s"], label="sun")
+    ax[1, 0].plot(t, d["r_p"], label="planet")
+    ax[1, 0].set(xlabel="theta (deg)", ylabel="mm", title="Pitch radius at contact")
+    ax[1, 0].legend()
+    sun, pl = polar_xy(d["r_s"], d["u"]), polar_xy(d["r_p"], d["v"])
+    ax[1, 1].plot(*sun.T, label="sun (body frame)")
+    ax[1, 1].plot(pl[:, 0] + 2.2 * d["a"], pl[:, 1], label="planet (body frame)")
+    ax[1, 1].plot([0, 2.2 * d["a"]], [0, 0], "k+")
+    ax[1, 1].set(aspect="equal", title="Pitch curves (mm)")
+    ax[1, 1].legend()
+    fig.tight_layout()
+    fig.savefig(out / "design.png", dpi=130)
+
+
+def animate(d, out, frames=90):
+    import matplotlib.pyplot as plt
+    from matplotlib.animation import FuncAnimation, PillowWriter
+
+    a, base = d["a"], -np.pi / 2  # arm hangs straight down at theta = 0
+    idx = np.r_[np.linspace(0, len(d["theta"]) - 1, frames // 2), np.linspace(len(d["theta"]) - 1, 0, frames // 2)].astype(int)
+    rot = lambda xy, ang: xy @ np.array([[np.cos(ang), np.sin(ang)], [-np.sin(ang), np.cos(ang)]])
+    sun_body, pl_body = polar_xy(d["r_s"], d["u"]), polar_xy(d["r_p"], d["v"])
+    sun_world = rot(np.vstack([[0, 0], sun_body, [0, 0]]), base)
+
+    fig, (axs, axg) = plt.subplots(1, 2, figsize=(11, 5.5))
+    for ax in (axs, axg):
+        ax.set_aspect("equal")
+        ax.axis("off")
+    axs.set(xlim=(-1.2, 2.2), ylim=(-1.6, 1.8), title="Shoulder (schematic)")
+    axg.set(xlim=(-0.5 * a, 1.9 * a), ylim=(-2.3 * a, 1.0 * a), title="Planetary noncircular transmission")
+    axs.plot([0, 0], [-1.5, 0.6], color="0.6", lw=8, solid_capstyle="round")  # torso
+    scap, = axs.plot([], [], color="tab:gray", lw=6)
+    hum, = axs.plot([], [], color="tab:blue", lw=6, solid_capstyle="round")
+    axg.fill(*sun_world.T, color="tab:orange", alpha=0.35)
+    axg.plot(*sun_world.T, color="tab:orange", lw=2, label="sun (fixed to torso)")
+    carrier, = axg.plot([], [], color="0.4", lw=5, label="carrier = scapula")
+    planet, = axg.plot([], [], color="tab:blue", lw=2, label="planet = humerus")
+    pfill = axg.fill([0], [0], color="tab:blue", alpha=0.3)[0]
+    arm, = axg.plot([], [], color="tab:blue", lw=4, alpha=0.6)
+    contact, = axg.plot([], [], "ro", ms=5)
+    axg.legend(loc="upper right", fontsize=8)
+    txt = axs.text(-1.1, 1.6, "", family="monospace", fontsize=10, va="top")
+
+    def frame(k):
+        j = idx[k]
+        th, st = np.radians(d["theta"][j]), np.radians(d["st"][j])
+        # shoulder schematic: scapula pivots on the torso, humerus hangs from its lateral end
+        g = np.array([0.25, 0.35]) + 0.6 * np.array([np.cos(st), np.sin(st)])
+        scap.set_data([0.25, g[0]], [0.35, g[1]])
+        h = g + 1.4 * np.array([np.sin(th), -np.cos(th)])
+        hum.set_data([g[0], h[0]], [g[1], h[1]])
+        txt.set_text(f"elevation {d['theta'][j]:6.1f} deg\nscapula   {d['st'][j]:6.1f} deg\nGH        {d['gh'][j]:6.1f} deg\nratio     {d['i'][j]:6.2f}")
+        # gears: carrier at base+ST, planet absolute rotation = ST + GH = theta
+        c = a * np.array([np.cos(base + st), np.sin(base + st)])
+        carrier.set_data([0, c[0]], [0, c[1]])
+        pw = rot(np.vstack([[0, 0], pl_body, [0, 0]]), base + th) + c
+        planet.set_data(*pw.T)
+        pfill.set_xy(pw)
+        tip = c + 1.2 * a * np.array([np.cos(base + th), np.sin(base + th)])
+        arm.set_data([c[0], tip[0]], [c[1], tip[1]])
+        cp = d["r_s"][j] * np.array([np.cos(base + st), np.sin(base + st)])
+        contact.set_data([cp[0]], [cp[1]])
+        return scap, hum, carrier, planet, pfill, arm, contact, txt
+
+    FuncAnimation(fig, frame, frames=len(idx), blit=True).save(out / "animation.gif", writer=PillowWriter(fps=20), dpi=100)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--rhythm", type=Path, help="CSV theta_deg,st_deg (overrides synthetic rhythm)")
+    p.add_argument("--st-max", type=float, default=60.0, help="synthetic: scapular rotation at 180 deg (60 -> 2:1)")
+    p.add_argument("--setting", type=float, default=30.0, help="synthetic: setting-phase length, deg of elevation")
+    p.add_argument("--floor", type=float, default=0.35, help="synthetic: early scapular rate as fraction of plateau (>0)")
+    p.add_argument("--center-distance", type=float, default=50.0, help="sun-planet center distance, mm")
+    p.add_argument("--min-radius", type=float, default=3.0, help="reject designs with any pitch radius below this, mm")
+    p.add_argument("--module", type=float, default=1.5, help="gear module for tooth-count estimate, mm")
+    p.add_argument("--out", type=Path, default=Path("out"))
+    p.add_argument("--no-anim", action="store_true")
+    args = p.parse_args()
+
+    theta = np.linspace(0, 180, 721)
+    st = load_rhythm(args.rhythm, theta) if args.rhythm else synthetic_rhythm(theta, args.st_max, args.setting, args.floor)
+    d = design(theta, st, args.center_distance, args.min_radius)
+    save_outputs(d, args.out, args.module)
+    plot_design(d, args.out)
+    if not args.no_anim:
+        animate(d, args.out)
+    print(f"wrote {args.out}/: sun_pitch.csv planet_pitch.csv profile.csv design.png" + ("" if args.no_anim else " animation.gif"))
+
+
+if __name__ == "__main__":
+    main()
