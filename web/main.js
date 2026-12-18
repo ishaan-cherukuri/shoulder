@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { loadModel, verdicts, loadCsv } from "./load.js";
 import { simulateCalibration, estimateRhythm, monteCarlo } from "./calibrate.js";
-import { grid, synthetic, parseRhythm, parseRhythmPoints, design, pitchCsv, validateRhythmMeta, diagnostics, warnings, autoSuggest, fmtRanges } from "./sim.js";
+import { grid, synthetic, parseRhythm, parseRhythmPoints, design, pitchCsv, pitchSvg, validateRhythmMeta, diagnostics, warnings, autoSuggest, fmtRanges } from "./sim.js";
 
 // ---------- rig geometry constants (scene units; humerus ≈ 1.45) ----------
 const BASE = -Math.PI / 3; // carrier rest direction: glenoid sits lateral-inferior of the scapular pivot
@@ -664,13 +664,14 @@ $("synth").addEventListener("click", () => {
   for (const id of ["stMax", "setting", "floor"]) $(id).disabled = false;
   applyPreset(PRESETS[0], 0);
 });
-function download(name, text) {
-  const url = URL.createObjectURL(new Blob([text], { type: "text/csv" }));
+function download(name, text, type = "text/csv") {
+  const url = URL.createObjectURL(new Blob([text], { type }));
   Object.assign(document.createElement("a"), { href: url, download: name }).click();
   URL.revokeObjectURL(url);
 }
 $("dlSun").addEventListener("click", () => d && download("sun_pitch.csv", pitchCsv(d.rs, d.u)));
 $("dlPlanet").addEventListener("click", () => d && download("planet_pitch.csv", pitchCsv(d.rp, d.v)));
+$("dlSvg").addEventListener("click", () => d && download("pitch_curves.svg", pitchSvg(d), "image/svg+xml"));
 
 // ---------- loop ----------
 resize();

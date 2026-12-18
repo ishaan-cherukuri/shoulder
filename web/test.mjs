@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import assert from "node:assert";
 import { loadModel, verdicts, loadCsv, G } from "./load.js";
 import { rng, interp, simulateCalibration, sse, nelderMead, estimateRhythm, monteCarlo } from "./calibrate.js";
-import { grid, synthetic, design, diagnostics, warnings, autoSuggest, ranges, arcFraction, curvature, fmtRanges, validateRhythmMeta, parseRhythm, parseRhythmPoints, fitRhythm } from "./sim.js";
+import { grid, synthetic, design, diagnostics, warnings, autoSuggest, ranges, arcFraction, curvature, fmtRanges, pitchSvg, validateRhythmMeta, parseRhythm, parseRhythmPoints, fitRhythm } from "./sim.js";
 
 const rows = readFileSync(new URL("../out/profile.csv", import.meta.url), "utf8").trim().split("\n").slice(1).map((l) => l.split(",").map(Number));
 const th = grid();
@@ -118,5 +118,17 @@ assert(csvL[0].startsWith("theta_deg,st_deg,tau_gh_act_nm") && csvL.some((l) => 
   assert(biased.st.every((v, k) => Math.abs(v - clean.st[k] - 1) < 1e-12), "bias shifts every scapular sample");
   const mc = monteCarlo(th, truth, [0, 2], 6);
   assert(mc.length === 2 && mc[0].stMax < 0.5 && mc[1].stMax > mc[0].stMax, `error grows with noise: ${JSON.stringify(mc)}`);
+}
+// SVG export: closed outlines at 1:1 mm whose points sit on the pitch radii about each center
+{
+  const svg = pitchSvg(d);
+  const pts = (id) => svg.match(new RegExp(`id="${id}"[^>]* d="([^"]+)"`))[1];
+  const coords = (p) => [...p.matchAll(/L (-?[\d.]+) (-?[\d.]+)/g)].map((m) => [+m[1], +m[2]]);
+  const sunP = coords(pts("sun-pitch")), plP = coords(pts("planet-pitch"));
+  assert(pts("sun-pitch").endsWith("Z") && pts("planet-pitch").endsWith("Z"), "outlines are closed");
+  assert(sunP.length === d.rs.length && sunP.every(([x, y], k) => Math.abs(Math.hypot(x, y) - d.rs[k]) < 1e-3), "sun outline radii match");
+  assert(plP.every(([x, y], k) => Math.abs(Math.hypot(x - d.a, y) - d.rp[k]) < 1e-3), "planet outline radii about (a,0) match");
+  assert(/width="[\d.]+mm"/.test(svg) && svg.includes(`a = ${d.a.toFixed(3)} mm`), "mm units and center distance label");
+  assert(Math.abs(Math.hypot(sunP[0][0] - plP[0][0], sunP[0][1] - plP[0][1])) < 1e-3, "curves touch at the 0 deg contact point");
 }
 console.log("web math matches python; arc", d.arc.toFixed(2), "mm; diagnostics match; auto-suggest", sug);

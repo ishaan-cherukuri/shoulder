@@ -187,3 +187,31 @@ export function pitchCsv(r, ang) {
   return "polar_deg,r_mm,x_mm,y_mm\n" + r.map((rk, k) =>
     [(ang[k] * 180) / Math.PI, rk, rk * Math.cos(ang[k]), rk * Math.sin(ang[k])].map((x) => x.toFixed(5)).join(",")).join("\n") + "\n";
 }
+
+// Both pitch curves as closed outlines (center -> curve -> center) in mm at 1:1, in their meshing pose at
+// 0 deg elevation: sun center at the origin, planet center at (a, 0). SVG y points down, so y is negated.
+export function pitchSvg(d) {
+  const f = (x) => x.toFixed(4);
+  const sun = d.rs.map((r, k) => [r * Math.cos(d.u[k]), -r * Math.sin(d.u[k])]);
+  const planet = d.rp.map((r, k) => [d.a + r * Math.cos(d.v[k]), -r * Math.sin(d.v[k])]);
+  const path = (pts, cx) => `M ${f(cx)} 0 ` + pts.map(([x, y]) => `L ${f(x)} ${f(y)}`).join(" ") + " Z";
+  const all = [...sun, ...planet, [0, 0], [d.a, 0]], m = 10;
+  const x0 = Math.min(...all.map((p) => p[0])) - m, x1 = Math.max(...all.map((p) => p[0])) + m;
+  const y0 = Math.min(...all.map((p) => p[1])) - m, yDim = Math.max(...all.map((p) => p[1])) + 8, y1 = yDim + 8;
+  const W = x1 - x0, H = y1 - y0, cross = (cx) => `<path d="M ${f(cx - 3)} 0 H ${f(cx + 3)} M ${f(cx)} -3 V 3"/>`;
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="${f(W)}mm" height="${f(H)}mm" viewBox="${f(x0)} ${f(y0)} ${f(W)} ${f(H)}">
+  <title>SynchroShoulder pitch curves, 1:1 in mm, meshing pose at 0 deg elevation</title>
+  <desc>Sun pitch sector about (0,0), planet pitch sector about (${f(d.a)},0). Center distance ${f(d.a)} mm. Pitch arc ${f(d.arc)} mm. Outlines are pitch curves (no teeth).</desc>
+  <g fill="none" stroke-width="0.2" stroke-linejoin="round">
+    <path id="sun-pitch" stroke="#c98a00" d="${path(sun, 0)}"/>
+    <path id="planet-pitch" stroke="#c4500a" d="${path(planet, d.a)}"/>
+    <g id="centers" stroke="#000">${cross(0)}${cross(d.a)}</g>
+    <g id="center-distance" stroke="#000">
+      <path d="M 0 2 V ${f(yDim + 2)} M ${f(d.a)} 2 V ${f(yDim + 2)} M 0 ${f(yDim)} H ${f(d.a)} M 0 ${f(yDim)} l 2 -0.8 M 0 ${f(yDim)} l 2 0.8 M ${f(d.a)} ${f(yDim)} l -2 -0.8 M ${f(d.a)} ${f(yDim)} l -2 0.8"/>
+      <text x="${f(d.a / 2)}" y="${f(yDim - 1.5)}" font-size="3.5" font-family="sans-serif" text-anchor="middle" fill="#000" stroke="none">a = ${d.a.toFixed(3)} mm</text>
+    </g>
+  </g>
+</svg>
+`;
+}
