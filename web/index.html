@@ -48,13 +48,13 @@
 
 <aside class="panel right reveal" style="--d:2" aria-label="Transmission">
   <h2>Transmission</h2>
+  <div id="msg" role="status" aria-live="polite"></div>
   <label for="dist">Center distance <output id="distV"></output></label>
   <input id="dist" type="range" min="20" max="100" step="1" value="50">
   <label for="mod">Module <output id="modV"></output></label>
   <input id="mod" type="range" min="0.5" max="3" step="0.1" value="1.5">
   <canvas id="chart" width="560" height="380" aria-label="Rhythm and pitch radius chart"></canvas>
   <dl id="stats"></dl>
-  <div id="msg" role="status"></div>
   <div class="row">
     <button id="dlSun" class="chip">↓ sun_pitch.csv</button>
     <button id="dlPlanet" class="chip">↓ planet_pitch.csv</button>
