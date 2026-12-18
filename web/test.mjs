@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import assert from "node:assert";
 import { loadModel, verdicts, loadCsv, G } from "./load.js";
+import { rng, interp, simulateCalibration, sse, nelderMead, estimateRhythm, monteCarlo } from "./calibrate.js";
 import { grid, synthetic, design, diagnostics, warnings, autoSuggest, ranges, arcFraction, curvature, fmtRanges, validateRhythmMeta, parseRhythm, parseRhythmPoints, fitRhythm } from "./sim.js";
 
 const rows = readFileSync(new URL("../out/profile.csv", import.meta.url), "utf8").trim().split("\n").slice(1).map((l) => l.split(",").map(Number));
@@ -92,4 +93,30 @@ assert(Math.abs(la.single.mass - la.single.ratedTorque / la.o.density) < 1e-12);
 const big = loadModel(d, { scale: 2 }); assert(Math.abs(big.m - 8 * la.m) < 1e-9 && Math.abs(big.l - 2 * la.l) < 1e-12, "mass scales with s^3, length with s");
 const csvL = loadCsv(la).split("\n");
 assert(csvL[0].startsWith("theta_deg,st_deg,tau_gh_act_nm") && csvL.some((l) => l.startsWith("rated_torque_nm,")) && csvL.some((l) => /not measurements/.test(l)));
+// calibration: JS estimator on synchro.py's noisy samples must reproduce synchro.py's estimate
+{
+  const res = JSON.parse(readFileSync(new URL("../out/calib/calib_result.json", import.meta.url), "utf8"));
+  const pts = readFileSync(new URL("../out/calib/calib_data.csv", import.meta.url), "utf8").trim().split("\n").slice(1).map((l) => l.split(",").map(Number));
+  const est = estimateRhythm(th, pts.map((p) => p[0]), pts.map((p) => p[1]));
+  for (const k of ["stMax", "setting", "floor"]) {
+    assert(Math.abs(est[k] - res.estimate[k]) <= 1e-3 * Math.abs(res.estimate[k]), `calibration ${k}: js ${est[k]} vs py ${res.estimate[k]}`);
+  }
+  // noiseless data recovers the truth
+  const truth = { stMax: 55, setting: 22, floor: 0.4 }, stT = synthetic(th, truth.stMax, truth.setting, truth.floor);
+  const clean = simulateCalibration(th, stT, { sigma: 0, bias: 0 });
+  const e0 = estimateRhythm(th, clean.th, clean.st);
+  for (const k of ["stMax", "setting", "floor"]) assert(Math.abs(e0[k] - truth[k]) / truth[k] < 0.01, `noiseless ${k}: ${e0[k]}`);
+  // helpers
+  const R1 = rng(7), R2 = rng(7); assert.strictEqual(R1.u(), R2.u(), "seeded rng repeats");
+  const z = Array.from({ length: 4000 }, rng(3).normal); const mean = z.reduce((a, b) => a + b) / z.length;
+  assert(Math.abs(mean) < 0.06 && Math.abs(Math.sqrt(z.reduce((a, b) => a + (b - mean) ** 2, 0) / z.length) - 1) < 0.06, "normal draws ~ N(0,1)");
+  assert.strictEqual(interp([0, 10], [0, 5], 4), 2); assert.strictEqual(interp([0, 10], [0, 5], -3), 0); assert.strictEqual(interp([0, 10], [0, 5], 99), 5);
+  const nm = nelderMead(([x, y]) => (x - 3) ** 2 + 10 * (y + 1) ** 2, [0, 0], [1, 1]);
+  assert(Math.abs(nm.x[0] - 3) < 1e-3 && Math.abs(nm.x[1] + 1) < 1e-3, "nelder-mead finds a quadratic minimum");
+  assert(sse([55, 22, 0.4], th, clean.th, clean.st) < 1e-20, "zero residual at the truth on clean data");
+  const biased = simulateCalibration(th, stT, { sigma: 0, bias: 1 });
+  assert(biased.st.every((v, k) => Math.abs(v - clean.st[k] - 1) < 1e-12), "bias shifts every scapular sample");
+  const mc = monteCarlo(th, truth, [0, 2], 6);
+  assert(mc.length === 2 && mc[0].stMax < 0.5 && mc[1].stMax > mc[0].stMax, `error grows with noise: ${JSON.stringify(mc)}`);
+}
 console.log("web math matches python; arc", d.arc.toFixed(2), "mm; diagnostics match; auto-suggest", sug);

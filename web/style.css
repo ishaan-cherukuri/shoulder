@@ -153,3 +153,5 @@ table.cmp td:first-child { font: 13px var(--display); color: var(--muted); }
 .verdicts { margin: 10px 0 0; padding-left: 16px; font-size: 12px; }
 .verdicts li { margin: 4px 0; }
 .verdicts .lose { color: var(--err); } .verdicts .win { color: #b8f5c8; }
+#calChart, #mcChart { width: 100%; height: auto; margin-top: 12px; border-radius: 8px; background: rgba(0,0,0,.14); }
+.chip:disabled { opacity: .4; cursor: not-allowed; }

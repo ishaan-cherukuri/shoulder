@@ -258,6 +258,84 @@ def animate(d, out, frames=90):
     FuncAnimation(fig, frame, frames=len(idx), blit=True).save(out / "animation.gif", writer=PillowWriter(fps=20), dpi=100)
 
 
+# ---------- calibration demo (mirrors web/calibrate.js) ----------
+CAL_BOUNDS = ((10, 120), (0.5, 90), (0.01, 1))  # stMax, setting, floor
+
+
+def simulate_calibration(theta, st, rate=50, duration=4, sigma=1.0, bias=0.0, seed=1):
+    """One smooth raise 0 -> 180 deg (cosine profile, an assumption) sampled at `rate` Hz; Gaussian noise on both
+    IMU angles and a constant bias on the scapular one. Uses numpy's RNG, so samples differ from the JS demo;
+    the parity test feeds this file's samples to the JS estimator instead."""
+    rng = np.random.default_rng(seed)
+    t = np.arange(round(rate * duration) + 1) / rate
+    x = 90 * (1 - np.cos(np.pi * t / duration))
+    st_true = np.interp(x, theta, st)
+    return x + sigma * rng.standard_normal(len(x)), st_true + bias + sigma * rng.standard_normal(len(x))
+
+
+def _clamp(p):
+    return [min(hi, max(lo, v)) for v, (lo, hi) in zip(p, CAL_BOUNDS)]
+
+
+def calib_sse(p, theta, th, stm):
+    model = synthetic_rhythm(theta, *_clamp(p))
+    return float(((np.interp(th, theta, model) - stm) ** 2).sum())
+
+
+def nelder_mead(f, x0, step, max_iter=800, tol=1e-10):
+    """Plain Nelder-Mead (reflection 1, expansion 2, contraction 0.5, shrink 0.5); same steps as calibrate.js."""
+    n = len(x0)
+    S = [list(x0)] + [[v + (step[j] if i == j else 0) for j, v in enumerate(x0)] for i in range(n)]
+    F = [f(x) for x in S]
+    it = 0
+    while it < max_iter:
+        order = sorted(range(n + 1), key=lambda i: F[i])
+        S, F = [S[i] for i in order], [F[i] for i in order]
+        if F[n] - F[0] <= tol * (1 + abs(F[0])):
+            break
+        c = [sum(x[j] for x in S[:n]) / n for j in range(n)]
+        along = lambda t: [cj + t * (S[n][j] - cj) for j, cj in enumerate(c)]
+        xr = along(-1); fr = f(xr)
+        if fr < F[0]:
+            xe = along(-2); fe = f(xe)
+            S[n], F[n] = (xe, fe) if fe < fr else (xr, fr)
+        elif fr < F[n - 1]:
+            S[n], F[n] = xr, fr
+        else:
+            xc = [cj + 0.5 * (xr[j] - cj) for j, cj in enumerate(c)] if fr < F[n] else along(0.5)
+            fc = f(xc)
+            if fc < min(fr, F[n]):
+                S[n], F[n] = xc, fc
+            else:
+                for i in range(1, n + 1):
+                    S[i] = [S[0][j] + 0.5 * (v - S[0][j]) for j, v in enumerate(S[i])]
+                    F[i] = f(S[i])
+        it += 1
+    b = F.index(min(F))
+    return S[b], F[b], it
+
+
+def estimate_rhythm(theta, th, stm, init=(60, 30, 0.5)):
+    x, fval, it = nelder_mead(lambda p: calib_sse(p, theta, th, stm), list(init), [0.2 * v for v in init])
+    st_max, setting, floor = _clamp(x)
+    return dict(stMax=st_max, setting=setting, floor=floor, rms=float(np.sqrt(fval / len(th))), iter=it)
+
+
+def calibrate(theta, args):
+    truth = dict(stMax=args.st_max, setting=args.setting, floor=args.floor)
+    st = synthetic_rhythm(theta, args.st_max, args.setting, args.floor)
+    th, stm = simulate_calibration(theta, st, args.cal_rate, args.cal_duration, args.cal_sigma, args.cal_bias, args.cal_seed)
+    est = estimate_rhythm(theta, th, stm)
+    args.out.mkdir(exist_ok=True)
+    np.savetxt(args.out / "calib_data.csv", np.c_[th, stm], delimiter=",", header="theta_meas_deg,st_meas_deg", comments="", fmt="%.10f")
+    (args.out / "calib_result.json").write_text(json.dumps(dict(truth=truth, estimate=est, sigma=args.cal_sigma, bias=args.cal_bias,
+                                                                rate=args.cal_rate, duration=args.cal_duration, seed=args.cal_seed), indent=1))
+    print(f"calibration           {len(th)} samples, noise {args.cal_sigma} deg, bias {args.cal_bias} deg")
+    for k in ("stMax", "setting", "floor"):
+        print(f"  {k:8s} true {truth[k]:8.3f}  estimated {est[k]:8.3f}")
+    print(f"  fit RMS {est['rms']:.3f} deg after {est['iter']} iterations")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--rhythm", type=Path, help="CSV theta_deg,st_deg (overrides synthetic rhythm)")
@@ -271,9 +349,17 @@ def main():
     p.add_argument("--z-min", type=float, default=17.0, help="assumed minimum teeth-equivalent before undercut (17 for 20 deg PA)")
     p.add_argument("--out", type=Path, default=Path("out"))
     p.add_argument("--no-anim", action="store_true")
+    p.add_argument("--calibrate", action="store_true", help="simulate a noisy calibration movement and estimate the rhythm parameters")
+    p.add_argument("--cal-rate", type=float, default=50, help="calibration sample rate, Hz")
+    p.add_argument("--cal-duration", type=float, default=4, help="calibration raise duration, s")
+    p.add_argument("--cal-sigma", type=float, default=1.0, help="IMU noise sigma, deg")
+    p.add_argument("--cal-bias", type=float, default=0.0, help="scapular IMU bias, deg")
+    p.add_argument("--cal-seed", type=int, default=1)
     args = p.parse_args()
 
     theta = np.linspace(0, 180, 721)
+    if args.calibrate:
+        return calibrate(theta, args)
     st = load_rhythm(args.rhythm, theta, args.rhythm_degree) if args.rhythm else synthetic_rhythm(theta, args.st_max, args.setting, args.floor)
     d = design(theta, st, args.center_distance, args.min_radius)
     save_outputs(d, args.out, args.module, args.z_min)

@@ -57,6 +57,7 @@
   <div class="tabs" role="tablist" aria-label="Analysis panels">
     <button role="tab" id="t-trans" aria-controls="tab-trans" aria-selected="true">Transmission</button>
     <button role="tab" id="t-load" aria-controls="tab-load" aria-selected="false">Load</button>
+    <button role="tab" id="t-cal" aria-controls="tab-cal" aria-selected="false">Calibrate</button>
   </div>
   <div id="msg" role="status" aria-live="polite"></div>
   <section id="tab-trans" role="tabpanel" aria-labelledby="t-trans">
@@ -93,6 +94,24 @@
     <table id="loadTable" class="cmp"></table>
     <ul id="loadVerdict" class="verdicts"></ul>
     <div class="row"><button id="dlLoad" class="chip">↓ load_comparison.csv</button></div>
+  </section>
+
+  <section id="tab-cal" role="tabpanel" aria-labelledby="t-cal" hidden>
+    <p class="model-note">Simulated calibration. The current rhythm is the ground truth; the estimator only sees the noisy samples and fits scapula at 180°, setting phase and early scapular rate by least squares (Nelder–Mead).</p>
+    <label class="assume" for="cRate">Sample rate (Hz)<input id="cRate" type="number" min="5" max="500" step="5" value="50"></label>
+    <label class="assume" for="cDur">Raise duration (s) <span class="tag">assumption</span><input id="cDur" type="number" min="1" max="20" step="0.5" value="4"></label>
+    <p class="hint-sm">Calibration movement: one smooth raise 0 → 180° (cosine speed profile).</p>
+    <label class="assume" for="cSigma">IMU noise σ (deg) <span class="tag">assumption</span><input id="cSigma" type="number" min="0" max="10" step="0.1" value="1"></label>
+    <label class="assume" for="cBias">Scapular IMU bias (deg) <span class="tag">assumption</span><input id="cBias" type="number" min="-10" max="10" step="0.1" value="0"></label>
+    <label class="assume" for="cSeed">Random seed<input id="cSeed" type="number" min="1" max="99999" step="1" value="1"></label>
+    <div class="row"><button id="calRun" class="chip accent">Run calibration</button><button id="calApply" class="chip" disabled>Apply estimate</button></div>
+    <canvas id="calChart" width="560" height="300" aria-label="Noisy calibration samples with true and fitted rhythm"></canvas>
+    <table id="calTable" class="cmp"></table>
+    <p id="calDesign" class="hint-sm"></p>
+    <h3>Error vs noise (Monte Carlo)</h3>
+    <div class="row"><button id="mcRun" class="chip">Run 50 trials × 6 noise levels</button></div>
+    <p id="mcStatus" class="hint-sm"></p>
+    <canvas id="mcChart" width="560" height="260" aria-label="Parameter error versus noise"></canvas>
   </section>
 </aside>
 

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { loadModel, verdicts, loadCsv } from "./load.js";
+import { simulateCalibration, estimateRhythm, monteCarlo } from "./calibrate.js";
 import { grid, synthetic, parseRhythm, parseRhythmPoints, design, pitchCsv, validateRhythmMeta, diagnostics, warnings, autoSuggest, fmtRanges } from "./sim.js";
 
 // ---------- rig geometry constants (scene units; humerus ≈ 1.45) ----------
@@ -483,6 +484,78 @@ $("suggest").addEventListener("click", () => {
 $("zMin").addEventListener("input", recompute);
 for (const id of ["lM0", "lL0", "lEta", "lSpeed", "lDens", "lPhi", "lShaft"]) $(id).addEventListener("input", loadPanel);
 $("dlLoad").addEventListener("click", () => loadRes && download("load_comparison.csv", loadCsv(loadRes)));
+// ---------- Calibrate tab ----------
+let calRes = null, mcRes = null;
+function plotLines(cv, series, { xmax = 180, ylabel = "", points = null, xlabel = "arm elevation 0 → 180°" } = {}) {
+  const ctx = cv.getContext("2d"), W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  const ys = series.flatMap((s) => s.y).concat(points ? points.y : []);
+  const ymin = Math.min(0, ...ys), ymax = Math.max(...ys, 1e-9);
+  const L0 = 56, R0 = W - 14, T = 34, B = H - 34, X = (x) => L0 + ((R0 - L0) * x) / xmax, Y = (v) => B - ((B - T) * (v - ymin)) / (ymax - ymin);
+  ctx.font = "17px IBM Plex Mono, monospace"; ctx.strokeStyle = "rgba(234,252,250,.12)"; ctx.lineWidth = 1.5;
+  for (const v of [ymin, (ymin + ymax) / 2, ymax]) { ctx.beginPath(); ctx.moveTo(L0, Y(v)); ctx.lineTo(R0, Y(v)); ctx.stroke(); ctx.fillStyle = "rgba(234,252,250,.55)"; ctx.fillText(v.toFixed(v < 10 ? 1 : 0), 4, Y(v) + 6); }
+  if (points) { ctx.fillStyle = "rgba(234,252,250,.45)"; points.x.forEach((x, k) => ctx.fillRect(X(x) - 2, Y(points.y[k]) - 2, 4, 4)); }
+  series.forEach((s, n) => {
+    ctx.strokeStyle = s.color; ctx.lineWidth = 3; ctx.setLineDash(s.dash ? [10, 7] : []); ctx.beginPath();
+    s.y.forEach((v, k) => ctx[k ? "lineTo" : "moveTo"](X(s.x[k]), Y(v))); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = s.color; ctx.fillText(s.name, L0 + 4 + n * 150, 22);
+  });
+  ctx.fillStyle = "rgba(234,252,250,.55)"; ctx.fillText(`${ylabel} vs ${xlabel}`, L0, H - 8);
+}
+const calOpts = () => ({ rate: +$("cRate").value, duration: +$("cDur").value, sigma: +$("cSigma").value, bias: +$("cBias").value, seed: Math.round(+$("cSeed").value) });
+function runCalibration() {
+  if (!d) return;
+  const o = calOpts();
+  if (!(o.rate > 0 && o.duration > 0 && o.sigma >= 0)) { $("calDesign").textContent = "Enter a positive rate and duration and a non-negative noise level."; return; }
+  const truth = csvSt ? null : { stMax: +$("stMax").value, setting: +$("setting").value, floor: +$("floor").value };
+  const data = simulateCalibration(theta, d.st, o), est = estimateRhythm(theta, data.th, data.st);
+  calRes = { truth, est, data };
+  const fit = synthetic(theta, est.stMax, est.setting, est.floor);
+  plotLines($("calChart"), [{ x: theta, y: d.st, color: "#eafcfa", name: "true ST" }, { x: theta, y: fit, color: "#ffd24a", name: "fitted ST", dash: true }],
+    { ylabel: "scapula ST (deg)", points: { x: data.th, y: data.st } });
+  const row = (k, lab, f) => `<tr><td>${lab}</td><td>${truth ? truth[k].toFixed(f) : "n/a (file)"}</td><td>${est[k].toFixed(f)}</td><td>${truth ? `${(100 * (est[k] - truth[k]) / truth[k]).toFixed(1)}%` : "—"}</td></tr>`;
+  $("calTable").innerHTML = `<tr><th>Parameter</th><th>True</th><th>Estimated</th><th>Error</th></tr>` +
+    row("stMax", "Scapula at 180° (deg)", 2) + row("setting", "Setting phase (deg)", 2) + row("floor", "Early scapular rate", 3);
+  let msg = `${data.th.length} samples, fit RMS ${est.rms.toFixed(2)}° (${est.iter} iterations). `;
+  try {
+    const de = design(theta, fit, d.a), dr = (x, y) => Math.max(...x.map((v, k) => Math.abs(v - y[k])));
+    msg += `Gears built from the estimate: max pitch-radius difference vs the true design ${dr(de.rs, d.rs).toFixed(2)} mm (sun), ${dr(de.rp, d.rp).toFixed(2)} mm (planet); overall ratio ${(de.gh.at(-1) / de.st.at(-1)).toFixed(2)}:1 vs ${(d.gh.at(-1) / d.st.at(-1)).toFixed(2)}:1.`;
+  } catch (e) { msg += `Gears from the estimate cannot be built: ${e.message}`; }
+  if (o.bias) msg += " The bias is not a model parameter, so it shows up as systematic parameter error.";
+  if (!truth) msg += " The loaded file rhythm has no true parameter values; the estimate is the closest synthetic-model fit.";
+  $("calDesign").textContent = msg;
+  $("calApply").disabled = false;
+}
+$("calRun").addEventListener("click", runCalibration);
+$("calApply").addEventListener("click", () => {
+  if (!calRes) return;
+  if (csvSt) $("synth").click();
+  for (const k of ["stMax", "setting", "floor"]) $(k).value = calRes.est[k];
+  $("subjectNote").textContent = "Rhythm from the calibration estimate.";
+  document.querySelectorAll("#presets .chip").forEach((b) => b.setAttribute("aria-pressed", "false"));
+  recompute();
+});
+$("mcRun").addEventListener("click", () => {
+  if (csvSt) { $("mcStatus").textContent = "Monte Carlo needs a synthetic subject with known true parameters. Switch back to synthetic rhythm."; return; }
+  const truth = { stMax: +$("stMax").value, setting: +$("setting").value, floor: +$("floor").value }, sigmas = [0, 0.5, 1, 2, 3, 5], out = [];
+  const opts = { rate: +$("cRate").value, duration: +$("cDur").value, bias: +$("cBias").value };
+  $("mcRun").disabled = true;
+  const step = (i) => {
+    if (i === sigmas.length) {
+      mcRes = out; $("mcRun").disabled = false;
+      $("mcStatus").textContent = `RMS error over 50 seeded trials per noise level (bias ${opts.bias}°). Seeds 1000–1049.`;
+      const x = out.map((r) => r.sigma);
+      plotLines($("mcChart"), [{ x, y: out.map((r) => r.stMax), color: "#4f8ff0", name: "scapula@180" }, { x, y: out.map((r) => r.setting), color: "#eafcfa", name: "setting" }, { x, y: out.map((r) => r.floor), color: "#ffd24a", name: "early rate" }],
+        { xmax: 5, ylabel: "RMS error (% of true)", xlabel: "noise σ 0 → 5°" });
+      return;
+    }
+    $("mcStatus").textContent = `Running noise σ = ${sigmas[i]}° (${i + 1}/${sigmas.length})…`;
+    setTimeout(() => { out.push(...monteCarlo(theta, truth, [sigmas[i]], 50, opts)); step(i + 1); }, 10);
+  };
+  step(0);
+});
+for (const id of ["cRate", "cDur", "cSigma", "cBias", "cSeed"]) $(id).addEventListener("change", () => calRes && runCalibration());
+
 function selectTab(id) {
   for (const t of document.querySelectorAll(".tabs [role=tab]")) {
     const on = t.id === id;
@@ -588,6 +661,7 @@ if (q.has("shatter")) { $("explode").value = q.get("shatter"); shatter = +q.get(
 if (q.get("play") === "1") $("play").click();
 if (q.get("view") === "gears") gearView();
 if (q.get("tab")) selectTab(`t-${q.get("tab")}`);
+if (q.get("tab") === "cal") { runCalibration(); if (q.get("mc") === "1") $("mcRun").click(); }
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const timer = new THREE.Timer();
 timer.connect(document);
