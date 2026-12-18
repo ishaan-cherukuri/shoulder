@@ -31,14 +31,29 @@ def synthetic_rhythm(theta, st_max, setting, floor):
     return st * st_max / st[-1]
 
 
-def load_rhythm(path, theta):
+def fit_rhythm(th, st, theta, degree=5):
+    """Least-squares polynomial fit of ST(theta/180), returned on the grid with ST(0)=0 (mirrors web/sim.js).
+    Rhythm files are fitted, never interpolated: the planet pitch radius is r_p = a * dST/dtheta, so pitch-curve
+    curvature depends on the third derivative of ST and raw points make the curves concave almost everywhere."""
+    deg = max(1, min(degree, len(th) - 2))
+    coef = np.polyfit(np.asarray(th) / 180, st, deg)
+    rms = float(np.sqrt(np.mean((np.polyval(coef, np.asarray(th) / 180) - st) ** 2)))
+    fit = np.polyval(coef, theta / 180)
+    return fit - fit[0], rms, deg
+
+
+def load_rhythm(path, theta, degree=5):
     data = np.loadtxt(path, delimiter=",", skiprows=1)
     th, st = data[:, 0], data[:, 1]
     if not (np.diff(th) > 0).all():
         raise ValueError(f"{path}: theta_deg must be strictly increasing")
-    if th[0] > theta[0] or th[-1] < theta[-1]:
+    if th[0] > 0 or th[-1] < 180:
         raise ValueError(f"{path}: theta_deg must cover {theta[0]}..{theta[-1]} deg")
-    return np.interp(theta, th, st) - np.interp(theta[0], th, st)
+    if len(th) < 4:
+        raise ValueError(f"{path}: need at least 4 data points")
+    fit, rms, deg = fit_rhythm(th, st, theta, degree)
+    print(f"rhythm fit            degree {deg} polynomial, residual RMS {rms:.3f} deg")
+    return fit
 
 
 def design(theta, st, a, min_radius):
@@ -246,6 +261,7 @@ def animate(d, out, frames=90):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--rhythm", type=Path, help="CSV theta_deg,st_deg (overrides synthetic rhythm)")
+    p.add_argument("--rhythm-degree", type=int, default=5, help="polynomial degree used to smooth --rhythm data (assumption)")
     p.add_argument("--st-max", type=float, default=60.0, help="synthetic: scapular rotation at 180 deg (60 -> 2:1)")
     p.add_argument("--setting", type=float, default=30.0, help="synthetic: setting-phase length, deg of elevation")
     p.add_argument("--floor", type=float, default=0.35, help="synthetic: early scapular rate as fraction of plateau (>0)")
@@ -258,7 +274,7 @@ def main():
     args = p.parse_args()
 
     theta = np.linspace(0, 180, 721)
-    st = load_rhythm(args.rhythm, theta) if args.rhythm else synthetic_rhythm(theta, args.st_max, args.setting, args.floor)
+    st = load_rhythm(args.rhythm, theta, args.rhythm_degree) if args.rhythm else synthetic_rhythm(theta, args.st_max, args.setting, args.floor)
     d = design(theta, st, args.center_distance, args.min_radius)
     save_outputs(d, args.out, args.module, args.z_min)
     plot_design(d, args.out)

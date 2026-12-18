@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite web --open",
-    "test": "uv run synchro.py --no-anim && node web/test.mjs",
+    "test": "uv run synchro.py --no-anim && uv run synchro.py --no-anim --rhythm web/public/rhythms/synthetic-example.csv --out out/example && node web/test.mjs",
     "build": "vite build web --outDir ../dist --emptyOutDir"
   },
   "dependencies": {

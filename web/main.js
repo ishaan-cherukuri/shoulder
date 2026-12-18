@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { grid, synthetic, parseRhythm, design, pitchCsv, diagnostics, warnings, autoSuggest, fmtRanges } from "./sim.js";
+import { grid, synthetic, parseRhythm, parseRhythmPoints, design, pitchCsv, validateRhythmMeta, diagnostics, warnings, autoSuggest, fmtRanges } from "./sim.js";
 
 // ---------- rig geometry constants (scene units; humerus ≈ 1.45) ----------
 const BASE = -Math.PI / 3; // carrier rest direction: glenoid sits lateral-inferior of the scapular pivot
@@ -435,6 +435,7 @@ $("suggest").addEventListener("click", () => {
   }, 20);
 });
 $("zMin").addEventListener("input", recompute);
+$("fitDeg").addEventListener("input", () => rhythmText && useRhythm());
 for (const id of ["stMax", "setting", "floor", "size", "planeAng", "dist", "mod"]) $(id).addEventListener("input", () => {
   if (["stMax", "setting", "floor", "size"].includes(id)) {
     document.querySelectorAll("#presets .chip").forEach((b) => b.setAttribute("aria-pressed", "false"));
@@ -463,18 +464,54 @@ function gearView() {
   camera.position.copy(c).add(new THREE.Vector3(0.8, 0.45, -2.1));
 }
 $("gearView").addEventListener("click", gearView);
+// a rhythm from a file replaces the synthetic sliders until "back to synthetic"
+let rhythmText = null, rhythmLabel = "", rhythmMeta = null;
+function useRhythm() {
+  const fit = parseRhythm(rhythmText, theta, +$("fitDeg").value || 5), meta = rhythmMeta;
+  csvSt = fit.st;
+  $("synth").hidden = false;
+  $("fitRow").hidden = false;
+  document.querySelectorAll("#presets .chip").forEach((b) => b.setAttribute("aria-pressed", "false"));
+  for (const id of ["stMax", "setting", "floor"]) $(id).disabled = true;
+  $("subjectNote").textContent = `${rhythmLabel} Smoothed with a degree-${fit.degree} least-squares fit, residual RMS ${fit.rms.toFixed(2)}°.`;
+  const esc = (x) => String(x).replace(/[&<>"]/g, (ch) => `&#${ch.charCodeAt(0)};`);
+  $("citation").hidden = !meta;
+  if (meta) $("citation").innerHTML = (meta.synthetic ? `<span class="synthetic">SYNTHETIC EXAMPLE, not published data.</span><br>` : "") +
+    `<b>${esc(meta.title)}</b><br>${esc(meta.citation)}<br>Population: ${esc(meta.population)} · Plane: ${esc(meta.plane)} · Method: ${esc(meta.method)}`;
+  recompute();
+}
 $("csv").addEventListener("change", async (e) => {
   const f = e.target.files[0];
   if (!f) return;
-  try { csvSt = parseRhythm(await f.text(), theta); }
+  try { rhythmText = await f.text(); parseRhythmPoints(rhythmText); }
   catch (err) { $("msg").innerHTML = `<p class="err">${f.name}: ${err.message}</p>`; return; }
-  $("synth").hidden = false;
-  for (const id of ["stMax", "setting", "floor"]) $(id).disabled = true;
-  $("subjectNote").textContent = `Rhythm loaded from ${f.name}.`;
-  recompute();
+  $("published").value = "";
+  rhythmLabel = `Rhythm loaded from ${f.name} (no citation metadata).`; rhythmMeta = null;
+  useRhythm();
+});
+const rhythmUrl = (name) => new URL(`rhythms/${name}`, document.baseURI);
+fetch(rhythmUrl("index.json")).then((r) => r.json()).then((list) => {
+  for (const e of list) $("published").add(new Option(e.id, JSON.stringify(e)));
+  const want = new URLSearchParams(location.search).get("rhythm"), i = list.findIndex((e) => e.id === want);
+  if (i >= 0) { $("published").selectedIndex = i + 1; $("published").dispatchEvent(new Event("change")); }
+}).catch(() => $("published").add(new Option("(rhythms/index.json not found)", "", false, false)));
+$("published").addEventListener("change", async (e) => {
+  if (!e.target.value) { $("synth").click(); return; }
+  const entry = JSON.parse(e.target.value);
+  try {
+    const [csv, meta] = await Promise.all([fetch(rhythmUrl(entry.csv)).then((r) => r.text()), fetch(rhythmUrl(entry.meta)).then((r) => r.json())]);
+    const missing = validateRhythmMeta(meta);
+    if (missing.length) throw new Error(`metadata missing: ${missing.join(", ")}`);
+    e.target.selectedOptions[0].textContent = meta.title;
+    parseRhythmPoints(csv);
+    rhythmText = csv; rhythmLabel = `Rhythm: ${meta.title}.`; rhythmMeta = meta;
+    useRhythm();
+  } catch (err) {
+    $("msg").innerHTML = `<p class="err">${entry.id}: ${err.message}</p>`;
+  }
 });
 $("synth").addEventListener("click", () => {
-  csvSt = null; $("synth").hidden = true; $("csv").value = "";
+  csvSt = null; rhythmText = null; $("synth").hidden = true; $("fitRow").hidden = true; $("csv").value = ""; $("published").value = ""; $("citation").hidden = true;
   for (const id of ["stMax", "setting", "floor"]) $(id).disabled = false;
   applyPreset(PRESETS[0], 0);
 });

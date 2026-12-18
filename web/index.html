@@ -42,7 +42,14 @@
   <label for="planeAng">Elevation plane <output id="planeAngV"></output></label>
   <input id="planeAng" type="range" min="0" max="45" step="1" value="30">
 
+  <label for="published">Published rhythms</label>
+  <select id="published"><option value="">— synthetic sliders —</option></select>
   <label class="file">Load rhythm CSV<input id="csv" type="file" accept=".csv,text/csv"></label>
+  <div id="fitRow" hidden>
+    <label class="assume" for="fitDeg">Smoothing fit degree <span class="tag">assumption</span>
+      <input id="fitDeg" type="number" min="1" max="9" step="1" value="5"></label>
+    <p class="hint-sm">File data is fitted with a least-squares polynomial before gear design: pitch-curve curvature depends on the third derivative of the rhythm, so raw points would make the gears unbuildable.</p>
+  </div>
   <button id="synth" class="link" hidden>← back to synthetic rhythm</button>
 </aside>
 
@@ -59,6 +66,7 @@
   <div class="row"><button id="suggest" class="chip">Auto-suggest</button></div>
   <p id="suggestOut" class="hint-sm" role="status"></p>
   <canvas id="chart" width="560" height="380" aria-label="Rhythm and pitch radius chart"></canvas>
+  <p id="citation" class="citation" hidden></p>
   <dl id="stats"></dl>
   <div class="row">
     <button id="dlSun" class="chip">↓ sun_pitch.csv</button>

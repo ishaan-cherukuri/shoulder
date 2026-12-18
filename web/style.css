@@ -135,3 +135,7 @@ dd { margin: 0; text-align: right; font: 500 12px var(--mono); }
 .hint-sm { margin: 4px 0 0; font-size: 11.5px; color: var(--muted); }
 #suggestOut:empty { display: none; }
 #suggestOut button { margin-left: 4px; }
+select { width: 100%; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--glass-line); background: rgba(0,0,0,.22); color: var(--ink); font: inherit; font-size: 13px; }
+.citation { margin: 8px 0 0; padding: 8px 10px; border-left: 2px solid var(--bone); background: rgba(0,0,0,.14); border-radius: 0 8px 8px 0; font-size: 11.5px; color: var(--muted); }
+.citation b { color: var(--ink); font-weight: 600; }
+.citation .synthetic { color: var(--sun); font-weight: 700; }

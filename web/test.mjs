@@ -1,7 +1,7 @@
 // Check the web math matches synchro.py. Run: uv run synchro.py --no-anim && node web/test.mjs
 import { readFileSync } from "node:fs";
 import assert from "node:assert";
-import { grid, synthetic, design, diagnostics, warnings, autoSuggest, ranges, arcFraction, curvature, fmtRanges } from "./sim.js";
+import { grid, synthetic, design, diagnostics, warnings, autoSuggest, ranges, arcFraction, curvature, fmtRanges, validateRhythmMeta, parseRhythm, parseRhythmPoints, fitRhythm } from "./sim.js";
 
 const rows = readFileSync(new URL("../out/profile.csv", import.meta.url), "utf8").trim().split("\n").slice(1).map((l) => l.split(",").map(Number));
 const th = grid();
@@ -42,4 +42,31 @@ const sug = autoSuggest(th, rhythmFor, { a: 50, floor: 0.35, module: 1.5, zMin: 
 assert(sug, "a warning-free design exists for the default subject");
 assert.strictEqual(warnings(diagnostics(design(th, rhythmFor(sug.floor), sug.a), 1.5, 17), 17).length, 0);
 assert.strictEqual(autoSuggest(th, rhythmFor, { a: 50, floor: 0.35, module: 1.5, zMin: 17, floors: [0.35] }), null, "holding the default floor cannot fix concavity");
+// rhythm library: every index entry has a parseable CSV and complete metadata
+const lib = (f) => readFileSync(new URL(`./public/rhythms/${f}`, import.meta.url), "utf8");
+for (const e of JSON.parse(lib("index.json"))) {
+  const meta = JSON.parse(lib(e.meta));
+  assert.deepStrictEqual(validateRhythmMeta(meta), [], `${e.id} metadata`);
+  const { st } = parseRhythm(lib(e.csv), th);
+  assert(st.length === th.length && st[0] === 0, `${e.id} parses onto the grid`);
+  design(th, st, 50);
+}
+// file rhythms: polynomial fit matches synchro.py (out/example = synchro.py --rhythm synthetic-example.csv)
+const pyEx = readFileSync(new URL("../out/example/profile.csv", import.meta.url), "utf8").trim().split("\n").slice(1).map((l) => +l.split(",")[1]);
+const exFit = parseRhythm(lib("synthetic-example.csv"), th), jsEx = exFit.st;
+assert(Math.max(...jsEx.map((v, k) => Math.abs(v - pyEx[k]))) < 1e-4, "fitted file rhythm matches python");
+assert(exFit.rms < 1 && exFit.degree === 5, `example fit rms ${exFit.rms}`);
+const cubic = (t) => 3 + 0.2 * t + 1e-3 * t * t - 2e-6 * t ** 3, pts = [0, 20, 50, 90, 130, 180];
+const fc = fitRhythm(pts, pts.map(cubic), th, 3);
+assert(fc.rms < 1e-9 && th.every((t, k) => Math.abs(fc.st[k] - (cubic(t) - cubic(0))) < 1e-8), "degree-3 fit recovers a cubic exactly");
+assert.strictEqual(fitRhythm(pts, pts.map(cubic), th, 9).degree, 4, "degree is capped by the number of points");
+assert.throws(() => parseRhythmPoints("theta_deg,st_deg\n0,0\n90,30\n180,60"), /at least 4/);
+assert.throws(() => parseRhythmPoints("theta_deg,st_deg\n0,0\n50,1\n40,2\n180,60"), /increasing/);
+// a 1-deg sampled smooth rhythm stays smooth: no curvature spikes at every knot
+const exDiag = diagnostics(design(th, jsEx, 50), 1.5, 17);
+assert(exDiag.sun.concaveRanges.length <= 3 && exDiag.planet.concaveRanges.length <= 3, `file rhythm stays smooth: ${fmtRanges(exDiag.sun.concaveRanges)}`);
+assert.strictEqual(fmtRanges([[1, 2], [3, 4], [5, 6], [7, 8], [9, 10]]), "1–2°, 3–4°, 5–6°, 7–8° (+1 more)");
+const ex = JSON.parse(lib("synthetic-example.json"));
+assert(ex.synthetic === true && /NOT published/.test(ex.title), "shipped example is labeled synthetic");
+assert.deepStrictEqual(validateRhythmMeta({ title: "x", citation: "", population: "p", plane: "q", method: "m", synthetic: "yes" }), ["citation", "synthetic (must be true/false)"]);
 console.log("web math matches python; arc", d.arc.toFixed(2), "mm; diagnostics match; auto-suggest", sug);

@@ -15,19 +15,51 @@ export function synthetic(theta, stMax, setting, floor) {
   return st.map((v) => v * s);
 }
 
-export function parseRhythm(text, theta) {
+// Metadata required next to every CSV in public/rhythms/ (see the README there).
+export const RHYTHM_META_FIELDS = ["title", "citation", "population", "plane", "method"];
+export function validateRhythmMeta(meta) {
+  const missing = RHYTHM_META_FIELDS.filter((f) => typeof meta?.[f] !== "string" || !meta[f].trim());
+  if (meta && "synthetic" in meta && typeof meta.synthetic !== "boolean") missing.push("synthetic (must be true/false)");
+  return missing;
+}
+
+// Rhythm files are FITTED, never interpolated. The planet pitch radius is r_p = a * dST/dtheta, so pitch-curve
+// curvature depends on the third derivative of ST: interpolating raw points (even values rounded to 1e-4 deg)
+// makes the curves concave and undercut almost everywhere. A low-degree least-squares polynomial in theta/180
+// (degree is an assumption the UI exposes) gives a smooth rhythm; rms reports what the smoothing removed.
+// Mirrors synchro.py fit_rhythm().
+export function fitRhythm(th, st, theta, degree = 5) {
+  const deg = Math.max(1, Math.min(degree, th.length - 2)), n = deg + 1;
+  const A = Array.from({ length: n }, () => new Array(n + 1).fill(0));
+  th.forEach((t, k) => {
+    const p = Array.from({ length: 2 * n - 1 }, (_, e) => (t / 180) ** e);
+    for (let i = 0; i < n; i++) { for (let j = 0; j < n; j++) A[i][j] += p[i + j]; A[i][n] += p[i] * st[k]; }
+  });
+  for (let c = 0; c < n; c++) { // Gauss-Jordan with partial pivoting on the normal equations
+    const piv = A.slice(c).reduce((m, row, k) => (Math.abs(row[c]) > Math.abs(A[m][c]) ? k + c : m), c);
+    [A[c], A[piv]] = [A[piv], A[c]];
+    for (let r = 0; r < n; r++) if (r !== c) { const f = A[r][c] / A[c][c]; for (let j = c; j <= n; j++) A[r][j] -= f * A[c][j]; }
+  }
+  const coef = A.map((row, i) => row[n] / row[i]);
+  const ev = (t) => coef.reduce((s, cf, e) => s + cf * (t / 180) ** e, 0);
+  const rms = Math.sqrt(th.reduce((s, t, k) => s + (ev(t) - st[k]) ** 2, 0) / th.length);
+  const s0 = ev(theta[0]);
+  return { st: theta.map((t) => ev(t) - s0), rms, degree: deg };
+}
+
+export function parseRhythmPoints(text) {
   const rows = text.trim().split(/\r?\n/).slice(1).map((l) => l.split(",").map(Number));
   const th = rows.map((r) => r[0]), st = rows.map((r) => r[1]);
   if (rows.some((r) => r.length < 2 || r.slice(0, 2).some(Number.isNaN))) throw new Error("CSV needs numeric columns theta_deg,st_deg");
   if (th.some((t, k) => k && t <= th[k - 1])) throw new Error("theta_deg must be strictly increasing");
-  if (th[0] > theta[0] || th.at(-1) < theta.at(-1)) throw new Error("theta_deg must cover 0..180");
-  const interp = (x) => {
-    let k = 1;
-    while (th[k] < x) k++;
-    return st[k - 1] + ((st[k] - st[k - 1]) * (x - th[k - 1])) / (th[k] - th[k - 1]);
-  };
-  const s0 = interp(theta[0]);
-  return theta.map((t) => interp(t) - s0);
+  if (th[0] > 0 || th.at(-1) < 180) throw new Error("theta_deg must cover 0..180");
+  if (th.length < 4) throw new Error("need at least 4 data points");
+  return { th, st };
+}
+
+export function parseRhythm(text, theta, degree = 5) {
+  const { th, st } = parseRhythmPoints(text);
+  return fitRhythm(th, st, theta, degree);
 }
 
 function gradient(y, x) {
@@ -101,7 +133,9 @@ export function diagnostics(d, module, zMin = 17) {
   return out;
 }
 
-export const fmtRanges = (rs) => rs.map(([a, b]) => (a === b ? `${a.toFixed(0)}°` : `${a.toFixed(0)}–${b.toFixed(0)}°`)).join(", ");
+export const fmtRanges = (rs, max = 4) =>
+  rs.slice(0, max).map(([a, b]) => (a === b ? `${a.toFixed(0)}°` : `${a.toFixed(0)}–${b.toFixed(0)}°`)).join(", ") +
+  (rs.length > max ? ` (+${rs.length - max} more)` : "");
 
 export function warnings(diag, zMin) {
   const w = [];
