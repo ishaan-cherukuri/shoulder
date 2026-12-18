@@ -1,0 +1,16 @@
+{
+  "name": "synchroshoulder",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite web --open",
+    "test": "uv run synchro.py --no-anim && node web/test.mjs",
+    "build": "vite build web --outDir ../dist --emptyOutDir"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "vite": "^8.4.4"
+  }
+}
