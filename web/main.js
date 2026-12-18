@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { loadModel, verdicts, loadCsv } from "./load.js";
 import { grid, synthetic, parseRhythm, parseRhythmPoints, design, pitchCsv, validateRhythmMeta, diagnostics, warnings, autoSuggest, fmtRanges } from "./sim.js";
 
 // ---------- rig geometry constants (scene units; humerus ≈ 1.45) ----------
@@ -329,7 +330,51 @@ function recompute() {
     $("msg").innerHTML = `<p class="err">${e.message}</p>`;
   }
   stats();
+  loadPanel();
   pose();
+}
+
+// ---------- Load tab: one coupled actuator vs two independent ones ----------
+let loadRes = null;
+const loadParams = () => ({ m0: +$("lM0").value, l0: +$("lL0").value, eta: +$("lEta").value, speed: +$("lSpeed").value,
+  density: +$("lDens").value, phi0: +$("lPhi").value, shaft: $("lShaft").value, scale: +$("size").value });
+function loadPanel() {
+  if (!d) { loadRes = null; $("loadTable").innerHTML = ""; $("loadVerdict").innerHTML = ""; return; }
+  const p = loadParams();
+  if (![p.m0, p.l0, p.eta, p.speed, p.density].every((x) => x > 0) || p.eta > 1) {
+    $("loadVerdict").innerHTML = `<li class="lose">Enter positive values (efficiency between 0 and 1).</li>`; return;
+  }
+  loadRes = loadModel(d, p);
+  const s = loadRes.single, b = loadRes.baseline;
+  $("loadScaled").textContent = `At body scale ×${p.scale.toFixed(2)}: arm mass ${loadRes.m.toFixed(2)} kg, COM ${(loadRes.l * 100).toFixed(1)} cm (mass ∝ scale³, length ∝ scale). Single-actuator torque is referred to the ${p.shaft === "arm" ? "arm/planet" : "carrier"} shaft.`;
+  const row = (k, x, y, f = 2) => `<tr><td>${k}</td><td>${typeof x === "number" ? x.toFixed(f) : x}</td><td>${typeof y === "number" ? y.toFixed(f) : y}</td></tr>`;
+  $("loadTable").innerHTML = `<tr><th>Metric</th><th>Single</th><th>Two actuators</th></tr>` +
+    row("Actuators", "1", "2 (GH + ST)") +
+    row("Rated torque (Nm)", s.ratedTorque, `${b.ratedTorque.toFixed(2)} (${b.ratedGH.toFixed(1)} + ${b.ratedST.toFixed(1)})`) +
+    row("Peak mech. power (W)", s.peakPower, b.peakPower) +
+    row("Installed power (W)", s.installedPower, b.installedPower) +
+    row("Actuator mass (kg)", s.mass, b.mass);
+  $("loadVerdict").innerHTML = verdicts(loadRes).map((v) => `<li class="${v.win === false ? "lose" : v.win ? "win" : ""}">${v.text}</li>`).join("");
+  loadChart();
+}
+function loadChart() {
+  const cv = $("loadChart"), ctx = cv.getContext("2d"), W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  if (!loadRes) return;
+  const series = [[loadRes.tauIn, "#ffd24a", "single (input)"], [loadRes.tauGH, "#eafcfa", "GH actuator"], [loadRes.tauST, "#4f8ff0", "ST actuator"]];
+  const all = series.flatMap(([ys]) => ys), ymax = Math.max(...all, 1e-9), ymin = Math.min(0, ...all);
+  const L0 = 56, R0 = W - 14, T = 34, B = H - 34, X = (t) => L0 + ((R0 - L0) * t) / 180, Y = (v) => B - ((B - T) * (v - ymin)) / (ymax - ymin);
+  ctx.font = "17px IBM Plex Mono, monospace";
+  ctx.strokeStyle = "rgba(234,252,250,.12)"; ctx.lineWidth = 1.5;
+  for (const v of [ymin, (ymin + ymax) / 2, ymax]) { ctx.beginPath(); ctx.moveTo(L0, Y(v)); ctx.lineTo(R0, Y(v)); ctx.stroke(); ctx.fillStyle = "rgba(234,252,250,.55)"; ctx.fillText(v.toFixed(0), 4, Y(v) + 6); }
+  series.forEach(([ys, col, name], n) => {
+    ctx.strokeStyle = col; ctx.lineWidth = 3; ctx.beginPath();
+    ys.forEach((v, k) => ctx[k ? "lineTo" : "moveTo"](X(loadRes.theta[k]), Y(v)));
+    ctx.stroke(); ctx.fillStyle = col; ctx.fillText(name, L0 + 4 + n * 165, 22);
+  });
+  const x = X(+$("elev").value);
+  ctx.strokeStyle = "#fff"; ctx.setLineDash([6, 6]); ctx.beginPath(); ctx.moveTo(x, T); ctx.lineTo(x, B); ctx.stroke(); ctx.setLineDash([]);
+  ctx.fillStyle = "rgba(234,252,250,.55)"; ctx.fillText("torque (Nm) vs arm elevation 0 → 180°", L0, H - 8);
 }
 
 function stats() {
@@ -370,6 +415,7 @@ function pose() {
   $("rGh").textContent = `${gh.toFixed(1)}°`;
   $("rI").textContent = i.toFixed(2);
   chart();
+  if (!$("tab-load").hidden) loadChart();
 }
 
 function chart() {
@@ -435,6 +481,16 @@ $("suggest").addEventListener("click", () => {
   }, 20);
 });
 $("zMin").addEventListener("input", recompute);
+for (const id of ["lM0", "lL0", "lEta", "lSpeed", "lDens", "lPhi", "lShaft"]) $(id).addEventListener("input", loadPanel);
+$("dlLoad").addEventListener("click", () => loadRes && download("load_comparison.csv", loadCsv(loadRes)));
+function selectTab(id) {
+  for (const t of document.querySelectorAll(".tabs [role=tab]")) {
+    const on = t.id === id;
+    t.setAttribute("aria-selected", String(on));
+    $(t.getAttribute("aria-controls")).hidden = !on;
+  }
+}
+for (const t of document.querySelectorAll(".tabs [role=tab]")) t.addEventListener("click", () => selectTab(t.id));
 $("fitDeg").addEventListener("input", () => rhythmText && useRhythm());
 for (const id of ["stMax", "setting", "floor", "size", "planeAng", "dist", "mod"]) $(id).addEventListener("input", () => {
   if (["stMax", "setting", "floor", "size"].includes(id)) {
@@ -531,6 +587,7 @@ if (q.has("elev")) { $("elev").value = q.get("elev"); pose(); }
 if (q.has("shatter")) { $("explode").value = q.get("shatter"); shatter = +q.get("shatter"); }
 if (q.get("play") === "1") $("play").click();
 if (q.get("view") === "gears") gearView();
+if (q.get("tab")) selectTab(`t-${q.get("tab")}`);
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const timer = new THREE.Timer();
 timer.connect(document);

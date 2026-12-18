@@ -139,3 +139,17 @@ select { width: 100%; padding: 6px 8px; border-radius: 8px; border: 1px solid va
 .citation { margin: 8px 0 0; padding: 8px 10px; border-left: 2px solid var(--bone); background: rgba(0,0,0,.14); border-radius: 0 8px 8px 0; font-size: 11.5px; color: var(--muted); }
 .citation b { color: var(--ink); font-weight: 600; }
 .citation .synthetic { color: var(--sun); font-weight: 700; }
+.tabs { display: flex; gap: 4px; margin: -4px 0 10px; padding: 3px; border-radius: 10px; background: rgba(0,0,0,.18); }
+.tabs button { flex: 1; padding: 6px 8px; border: 0; border-radius: 8px; background: none; font-weight: 600; font-size: 13px; color: var(--muted); }
+.tabs button[aria-selected=true] { background: var(--glass-line); color: var(--ink); }
+.model-note { margin: 0 0 6px; padding: 8px 10px; border-radius: 8px; background: rgba(255,210,74,.12); color: #ffe48f; font-size: 12px; }
+select.inline { width: auto; max-width: 150px; padding: 3px 6px; font-size: 12px; }
+#loadChart { width: 100%; height: auto; margin-top: 12px; border-radius: 8px; background: rgba(0,0,0,.14); }
+table.cmp { width: 100%; margin-top: 10px; border-collapse: collapse; font-size: 12px; }
+table.cmp th { text-align: right; font-weight: 600; color: var(--muted); padding: 3px 0; }
+table.cmp th:first-child, table.cmp td:first-child { text-align: left; }
+table.cmp td { text-align: right; padding: 4px 0; border-top: 1px solid rgba(234,252,250,.08); font: 500 12px var(--mono); }
+table.cmp td:first-child { font: 13px var(--display); color: var(--muted); }
+.verdicts { margin: 10px 0 0; padding-left: 16px; font-size: 12px; }
+.verdicts li { margin: 4px 0; }
+.verdicts .lose { color: var(--err); } .verdicts .win { color: #b8f5c8; }

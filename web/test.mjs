@@ -1,6 +1,7 @@
 // Check the web math matches synchro.py. Run: uv run synchro.py --no-anim && node web/test.mjs
 import { readFileSync } from "node:fs";
 import assert from "node:assert";
+import { loadModel, verdicts, loadCsv, G } from "./load.js";
 import { grid, synthetic, design, diagnostics, warnings, autoSuggest, ranges, arcFraction, curvature, fmtRanges, validateRhythmMeta, parseRhythm, parseRhythmPoints, fitRhythm } from "./sim.js";
 
 const rows = readFileSync(new URL("../out/profile.csv", import.meta.url), "utf8").trim().split("\n").slice(1).map((l) => l.split(",").map(Number));
@@ -69,4 +70,26 @@ assert.strictEqual(fmtRanges([[1, 2], [3, 4], [5, 6], [7, 8], [9, 10]]), "1â€“2Â
 const ex = JSON.parse(lib("synthetic-example.json"));
 assert(ex.synthetic === true && /NOT published/.test(ex.title), "shipped example is labeled synthetic");
 assert.deepStrictEqual(validateRhythmMeta({ title: "x", citation: "", population: "p", plane: "q", method: "m", synthetic: "yes" }), ["citation", "synthetic (must be true/false)"]);
+// load model: virtual work, power identity, sizing and honest verdicts
+const lr = loadModel(d, { shaft: "arm", eta: 1 });
+assert(lr.tauGH[0] === 0, "no GH gravity torque with the arm hanging");
+lr.pIn.forEach((p, k) => assert(Math.abs(p - (lr.pGH[k] + lr.pST[k])) < 1e-9, "single power equals the sum of joint powers"));
+{
+  const r = (x) => (x * Math.PI) / 180, o = lr.o, a = d.a / 1000;
+  const y = (k) => a * Math.sin(r(o.phi0 + d.st[k])) - lr.l * Math.cos(r(d.theta[k]));
+  let work = 0;
+  for (let k = 1; k < th.length; k++) work += ((lr.dV[k] + lr.dV[k - 1]) / 2) * r(th[k] - th[k - 1]);
+  const dE = lr.m * G * (y(th.length - 1) - y(0));
+  assert(Math.abs(work - dE) / dE < 2e-3, `integrated dV/dtheta ${work} equals potential energy change ${dE}`);
+}
+const lc = loadModel(d, { shaft: "carrier" }), la = loadModel(d, { shaft: "arm" });
+assert(la.baseline.installedPower >= la.single.installedPower - 1e-9, "sum of peaks >= peak of sum");
+assert(Math.abs(la.single.peakPower - la.baseline.peakPower) < 1e-9, "peak mechanical power identical");
+assert(la.single.ratedTorque < la.baseline.ratedTorque, "arm-shaft single actuator needs less rated torque here");
+assert(lc.single.ratedTorque > lc.baseline.ratedTorque, "carrier-shaft single actuator needs MORE rated torque here");
+assert(verdicts(lc).some((v) => v.win === false && /NOT lower/.test(v.text)), "verdicts report the losing regime");
+assert(Math.abs(la.single.mass - la.single.ratedTorque / la.o.density) < 1e-12);
+const big = loadModel(d, { scale: 2 }); assert(Math.abs(big.m - 8 * la.m) < 1e-9 && Math.abs(big.l - 2 * la.l) < 1e-12, "mass scales with s^3, length with s");
+const csvL = loadCsv(la).split("\n");
+assert(csvL[0].startsWith("theta_deg,st_deg,tau_gh_act_nm") && csvL.some((l) => l.startsWith("rated_torque_nm,")) && csvL.some((l) => /not measurements/.test(l)));
 console.log("web math matches python; arc", d.arc.toFixed(2), "mm; diagnostics match; auto-suggest", sug);
