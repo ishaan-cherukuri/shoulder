@@ -149,7 +149,7 @@ export function warnings(diag, zMin) {
 
 // Sweep center distance (and the early scapular rate when the rhythm is synthetic) for the design closest to
 // the current one with no warnings. rhythmFor(floor) returns ST on the grid; pass floors = [current] to hold it.
-export function autoSuggest(theta, rhythmFor, { a, floor, module, zMin, floors, aGrid }) {
+export function autoSuggest(theta, rhythmFor, { a, floor, module, zMin, floors, aGrid, minRadius = 3 }) {
   aGrid ??= Array.from({ length: 41 }, (_, k) => 20 + 2 * k);
   floors ??= Array.from({ length: 39 }, (_, k) => +(0.05 + 0.025 * k).toFixed(3));
   let best = null;
@@ -158,7 +158,7 @@ export function autoSuggest(theta, rhythmFor, { a, floor, module, zMin, floors, 
     try { st = rhythmFor(f); } catch { continue; }
     for (const ac of aGrid) {
       let dd;
-      try { dd = design(theta, st, ac); } catch { continue; }
+      try { dd = design(theta, st, ac, minRadius); } catch { continue; }
       if (warnings(diagnostics(dd, module, zMin), zMin).length) continue;
       const score = Math.abs(ac - a) / 80 + Math.abs(f - floor) / 0.95;
       if (!best || score < best.score) best = { a: ac, floor: f, score };

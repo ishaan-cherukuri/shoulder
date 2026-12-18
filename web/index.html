@@ -68,6 +68,9 @@
   <label class="assume" for="zMin">Min teeth-equivalent <span class="tag">assumption</span>
     <input id="zMin" type="number" min="5" max="40" step="1" value="17"></label>
   <p class="hint-sm">Undercut threshold for z_eq = 2ρ/m (ρ = pitch-curve radius of curvature). 17 is the textbook value for a 20° full-depth standard rack.</p>
+  <label class="assume" for="minR">Min pitch radius (mm) <span class="tag">assumption</span>
+    <input id="minR" type="number" min="0.5" max="30" step="0.5" value="3"></label>
+  <p class="hint-sm">Designs with any pitch radius below this are rejected as unbuildable (hub and shaft need room).</p>
   <div class="row"><button id="suggest" class="chip">Auto-suggest</button></div>
   <p id="suggestOut" class="hint-sm" role="status"></p>
   <canvas id="chart" width="560" height="380" aria-label="Rhythm and pitch radius chart"></canvas>

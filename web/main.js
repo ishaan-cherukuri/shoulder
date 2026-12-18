@@ -300,7 +300,7 @@ function shuffle() {
   const r = Math.random, s = theta;
   for (let tries = 0; tries < 30; tries++) {
     const p = { stMax: Math.round(42 + r() * 32), setting: Math.round(8 + r() * 40), floor: +(0.25 + r() * 0.4).toFixed(2), size: +(0.84 + r() * 0.32).toFixed(2) };
-    try { design(s, synthetic(s, p.stMax, p.setting, p.floor), +$("dist").value); } catch { continue; }
+    try { design(s, synthetic(s, p.stMax, p.setting, p.floor), +$("dist").value, minR()); } catch { continue; }
     shuffles++;
     applyPreset({ ...p, note: `Shuffled subject #${shuffles}: ${((180 - p.stMax) / p.stMax).toFixed(2)}:1 overall rhythm, ${p.setting}° setting phase.` }, -1);
     return;
@@ -322,7 +322,7 @@ function recompute() {
   }
   const st = csvSt ?? synthetic(theta, +$("stMax").value, +$("setting").value, +$("floor").value);
   try {
-    d = design(theta, st, +$("dist").value);
+    d = design(theta, st, +$("dist").value, minR());
     diag = diagnostics(d, +$("mod").value, zMin());
     $("msg").innerHTML = warnings(diag, zMin()).map((s) => `<p class="warn">${s}</p>`).join("");
     buildGears(d);
@@ -466,13 +466,14 @@ function chart() {
 // ---------- wiring ----------
 presetChips();
 const zMin = () => Math.max(1, +$("zMin").value || 17);
+const minR = () => Math.max(0.1, +$("minR").value || 3);
 $("suggestOut").textContent = "";
 $("suggest").addEventListener("click", () => {
   $("suggestOut").textContent = "Searching…";
   setTimeout(() => {
     const synth = !csvSt, a = +$("dist").value, floor = +$("floor").value;
     const rhythmFor = (f) => (synth ? synthetic(theta, +$("stMax").value, +$("setting").value, f) : csvSt);
-    const best = autoSuggest(theta, rhythmFor, { a, floor, module: +$("mod").value, zMin: zMin(), floors: synth ? undefined : [floor] });
+    const best = autoSuggest(theta, rhythmFor, { a, floor, module: +$("mod").value, zMin: zMin(), minRadius: minR(), floors: synth ? undefined : [floor] });
     const scope = synth ? "center distance 20–100 mm × early scapular rate 0.05–1.00" : "center distance 20–100 mm (rhythm from file, held fixed)";
     if (!best) { $("suggestOut").textContent = `No warning-free design found over ${scope}.`; return; }
     const changes = [best.a !== a && `center distance ${a} → ${best.a} mm`, synth && best.floor !== floor && `early scapular rate ${floor.toFixed(2)} → ${best.floor.toFixed(2)}`].filter(Boolean);
@@ -482,6 +483,7 @@ $("suggest").addEventListener("click", () => {
   }, 20);
 });
 $("zMin").addEventListener("input", recompute);
+$("minR").addEventListener("input", recompute);
 for (const id of ["lM0", "lL0", "lEta", "lSpeed", "lDens", "lPhi", "lShaft"]) $(id).addEventListener("input", loadPanel);
 $("dlLoad").addEventListener("click", () => loadRes && download("load_comparison.csv", loadCsv(loadRes)));
 // ---------- Calibrate tab ----------
@@ -518,7 +520,7 @@ function runCalibration() {
     row("stMax", "Scapula at 180° (deg)", 2) + row("setting", "Setting phase (deg)", 2) + row("floor", "Early scapular rate", 3);
   let msg = `${data.th.length} samples, fit RMS ${est.rms.toFixed(2)}° (${est.iter} iterations). `;
   try {
-    const de = design(theta, fit, d.a), dr = (x, y) => Math.max(...x.map((v, k) => Math.abs(v - y[k])));
+    const de = design(theta, fit, d.a, minR()), dr = (x, y) => Math.max(...x.map((v, k) => Math.abs(v - y[k])));
     msg += `Gears built from the estimate: max pitch-radius difference vs the true design ${dr(de.rs, d.rs).toFixed(2)} mm (sun), ${dr(de.rp, d.rp).toFixed(2)} mm (planet); overall ratio ${(de.gh.at(-1) / de.st.at(-1)).toFixed(2)}:1 vs ${(d.gh.at(-1) / d.st.at(-1)).toFixed(2)}:1.`;
   } catch (e) { msg += `Gears from the estimate cannot be built: ${e.message}`; }
   if (o.bias) msg += " The bias is not a model parameter, so it shows up as systematic parameter error.";
