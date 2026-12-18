@@ -16,6 +16,7 @@ Kinematics (all angles from arm hanging at rest):
   So ratio i = dGH/dST = r_sun / r_planet  ->  r_sun = a*i/(1+i),  r_planet = a/(1+i).
 """
 import argparse
+import json
 from pathlib import Path
 
 import numpy as np
@@ -65,11 +66,58 @@ def arc_length(r, ang):
     return np.concatenate([[0], np.cumsum(np.hypot(np.diff(r), rm * np.abs(np.diff(ang))))])
 
 
-def curvature(r, ang):
-    """Signed curvature of a polar curve; negative = concave (risk of interference for external mesh)."""
-    d1 = np.gradient(r, ang)
-    d2 = np.gradient(d1, ang)
+def curvature(r, ang, theta):
+    """Signed curvature of a polar curve r(ang); negative = concave (risk of interference for external mesh).
+    Derivatives are taken on the uniform theta grid and chained (d/dang = d/dtheta / (dang/dtheta)),
+    so this matches web/sim.js exactly."""
+    dang = np.gradient(ang, theta)
+    d1 = np.gradient(r, theta) / dang
+    d2 = np.gradient(d1, theta) / dang
     return (r**2 + 2 * d1**2 - r * d2) / (r**2 + d1**2) ** 1.5
+
+
+def ranges(mask, theta):
+    """Contiguous runs of True as [[theta_start, theta_end], ...] in degrees."""
+    out, start = [], None
+    for k, m in enumerate(mask):
+        if m and start is None:
+            start = k
+        if start is not None and (not m or k == len(mask) - 1):
+            end = k if m else k - 1
+            out.append([float(theta[start]), float(theta[end])])
+            start = None
+    return out
+
+
+def arc_fraction(mask, r, ang):
+    """Share of the pitch-curve arc length where mask is True (segments weighted by their endpoints)."""
+    rm = (r[1:] + r[:-1]) / 2
+    ds = np.hypot(np.diff(r), rm * np.abs(np.diff(ang)))
+    m = mask.astype(float)
+    return float((ds * (m[1:] + m[:-1]) / 2).sum() / ds.sum())
+
+
+def diagnostics(d, module, z_min=17.0):
+    """Per-gear concavity and undercut diagnostics.
+    z_eq(theta) = 2*rho/module is the local equivalent tooth number from the pitch-curve radius of curvature rho
+    (for a circle it equals the tooth count). Undercut risk where z_eq < z_min (z_min is an assumption, 17 for a
+    20 deg full-depth standard rack). The two active sectors roll the same arc length, so they carry the same
+    number of teeth: arc / (pi * module)."""
+    L = arc_length(d["r_s"], d["u"])[-1]
+    out = {}
+    for name, r, ang in (("sun", d["r_s"], d["u"]), ("planet", d["r_p"], d["v"])):
+        k = curvature(r, ang, d["theta"])
+        concave = k < 0
+        z_eq = np.where(k > 0, 2 / (np.where(k > 0, k, 1) * module), np.inf)
+        low = z_eq < z_min
+        out[name] = dict(
+            teeth=float(L / (np.pi * module)),
+            concave_frac=arc_fraction(concave, r, ang),
+            concave_ranges=ranges(concave, d["theta"]),
+            z_eq_min=float(z_eq[np.isfinite(z_eq)].min()) if np.isfinite(z_eq).any() else None,
+            undercut_ranges=ranges(low, d["theta"]),
+        )
+    return out
 
 
 def check(d):
@@ -87,7 +135,7 @@ def polar_xy(r, ang):
     return np.c_[r * np.cos(ang), r * np.sin(ang)]
 
 
-def save_outputs(d, out, module):
+def save_outputs(d, out, module, z_min=17.0):
     out.mkdir(exist_ok=True)
     L, err = check(d)
     for name, r, ang in (("sun", d["r_s"], d["u"]), ("planet", d["r_p"], d["v"])):
@@ -97,7 +145,8 @@ def save_outputs(d, out, module):
     np.savetxt(out / "profile.csv", np.c_[d["theta"], d["st"], d["gh"], d["i"], d["r_s"], d["r_p"]],
                delimiter=",", header="theta_deg,st_deg,gh_deg,ratio_gh_per_st,r_sun_mm,r_planet_mm",
                comments="", fmt="%.5f")
-    ks, kp = curvature(d["r_s"], d["u"]), curvature(d["r_p"], d["v"])
+    diag = diagnostics(d, module, z_min)
+    (out / "diagnostics.json").write_text(json.dumps(dict(module=module, z_min=z_min, **diag), indent=1))
     print(f"center distance       {d['a']:.1f} mm")
     print(f"ST range              0 -> {d['st'][-1]:.1f} deg (sun sector used)")
     print(f"GH range              0 -> {d['gh'][-1]:.1f} deg (planet sector used)")
@@ -105,11 +154,16 @@ def save_outputs(d, out, module):
     print(f"local ratio GH/ST     {d['i'].min():.2f} .. {d['i'].max():.2f}")
     print(f"sun radius            {d['r_s'].min():.2f} .. {d['r_s'].max():.2f} mm")
     print(f"planet radius         {d['r_p'].min():.2f} .. {d['r_p'].max():.2f} mm")
-    print(f"pitch arc length      {L:.2f} mm  (~{L / (np.pi * module):.1f} teeth at module {module})")
+    print(f"pitch arc length      {L:.2f} mm")
+    print(f"teeth (module {module})    sun {diag['sun']['teeth']:.1f}, planet {diag['planet']['teeth']:.1f} on the active sectors")
     print(f"conjugacy check       OK (arc mismatch {err:.1e})")
-    for name, k in (("sun", ks), ("planet", kp)):
-        if (k < 0).any():
-            print(f"WARNING {name} pitch curve is concave over {100 * (k < 0).mean():.0f}% of its arc: check tooth interference in CAD")
+    fmt = lambda rs: ", ".join(f"{a:.0f}-{b:.0f} deg" for a, b in rs)
+    for name in ("sun", "planet"):
+        g = diag[name]
+        if g["concave_ranges"]:
+            print(f"WARNING {name}: concave over {100 * g['concave_frac']:.0f}% of arc, at elevation {fmt(g['concave_ranges'])}")
+        if g["undercut_ranges"]:
+            print(f"WARNING {name}: undercut risk, z_eq min {g['z_eq_min']:.1f} < {z_min:g} (assumed minimum), at elevation {fmt(g['undercut_ranges'])}")
 
 
 def plot_design(d, out):
@@ -198,6 +252,7 @@ def main():
     p.add_argument("--center-distance", type=float, default=50.0, help="sun-planet center distance, mm")
     p.add_argument("--min-radius", type=float, default=3.0, help="reject designs with any pitch radius below this, mm")
     p.add_argument("--module", type=float, default=1.5, help="gear module for tooth-count estimate, mm")
+    p.add_argument("--z-min", type=float, default=17.0, help="assumed minimum teeth-equivalent before undercut (17 for 20 deg PA)")
     p.add_argument("--out", type=Path, default=Path("out"))
     p.add_argument("--no-anim", action="store_true")
     args = p.parse_args()
@@ -205,7 +260,7 @@ def main():
     theta = np.linspace(0, 180, 721)
     st = load_rhythm(args.rhythm, theta) if args.rhythm else synthetic_rhythm(theta, args.st_max, args.setting, args.floor)
     d = design(theta, st, args.center_distance, args.min_radius)
-    save_outputs(d, args.out, args.module)
+    save_outputs(d, args.out, args.module, args.z_min)
     plot_design(d, args.out)
     if not args.no_anim:
         animate(d, args.out)

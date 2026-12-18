@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { grid, synthetic, parseRhythm, design, pitchCsv } from "./sim.js";
+import { grid, synthetic, parseRhythm, design, pitchCsv, diagnostics, warnings, autoSuggest, fmtRanges } from "./sim.js";
 
 // ---------- rig geometry constants (scene units; humerus ≈ 1.45) ----------
 const BASE = -Math.PI / 3; // carrier rest direction: glenoid sits lateral-inferior of the scapular pivot
@@ -276,7 +276,7 @@ function buildGears(d) {
 
 // ---------- state ----------
 const theta = grid();
-let d = null, csvSt = null, playing = false, dir = 1, presetIdx = 0, shuffles = 0;
+let d = null, diag = null, csvSt = null, playing = false, dir = 1, presetIdx = 0, shuffles = 0;
 
 function presetChips() {
   $("presets").innerHTML = PRESETS.map((p, i) => `<button class="chip" data-i="${i}" aria-pressed="false">${p.name}</button>`).join("");
@@ -321,13 +321,11 @@ function recompute() {
   const st = csvSt ?? synthetic(theta, +$("stMax").value, +$("setting").value, +$("floor").value);
   try {
     d = design(theta, st, +$("dist").value);
-    const w = [];
-    if (d.concaveSun > 0) w.push(`Sun pitch curve is concave over ${(100 * d.concaveSun).toFixed(0)}% of its arc. Check tooth interference in CAD.`);
-    if (d.concavePlanet > 0) w.push(`Planet pitch curve is concave over ${(100 * d.concavePlanet).toFixed(0)}% of its arc. Check tooth interference in CAD.`);
-    $("msg").innerHTML = w.map((s) => `<p class="warn">${s}</p>`).join("");
+    diag = diagnostics(d, +$("mod").value, zMin());
+    $("msg").innerHTML = warnings(diag, zMin()).map((s) => `<p class="warn">${s}</p>`).join("");
     buildGears(d);
   } catch (e) {
-    d = null;
+    d = null; diag = null;
     $("msg").innerHTML = `<p class="err">${e.message}</p>`;
   }
   stats();
@@ -344,8 +342,13 @@ function stats() {
     ["Planet radius", `${mn(d.rp).toFixed(1)} – ${mx(d.rp).toFixed(1)} mm`],
     ["Sun sector", `${d.st.at(-1).toFixed(1)}°`],
     ["Planet sector", `${d.gh.at(-1).toFixed(1)}°`],
-    ["Pitch arc", `${d.arc.toFixed(1)} mm`],
-    [`Teeth @ m${m.toFixed(1)}`, `≈ ${(d.arc / (Math.PI * m)).toFixed(1)}`],
+    ["Pitch arc (both sectors)", `${d.arc.toFixed(1)} mm`],
+    [`Sun teeth @ m${m.toFixed(1)}`, `${diag.sun.teeth.toFixed(1)}`],
+    [`Planet teeth @ m${m.toFixed(1)}`, `${diag.planet.teeth.toFixed(1)}`],
+    ["Sun concave", diag.sun.concaveRanges.length ? `${(100 * diag.sun.concaveFrac).toFixed(0)}% · ${fmtRanges(diag.sun.concaveRanges)}` : "none"],
+    ["Planet concave", diag.planet.concaveRanges.length ? `${(100 * diag.planet.concaveFrac).toFixed(0)}% · ${fmtRanges(diag.planet.concaveRanges)}` : "none"],
+    ["Sun min z_eq", diag.sun.zEqMin?.toFixed(1) ?? "—"],
+    ["Planet min z_eq", diag.planet.zEqMin?.toFixed(1) ?? "—"],
     ["Conjugacy", `✓ ${d.err.toExponential(1)}`],
   ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
 }
@@ -376,9 +379,21 @@ function chart() {
   const L0 = 46, R0 = W - 14, X = (t) => L0 + ((R0 - L0) * t) / 180;
   const plots = [
     { y0: 18, h: H / 2 - 40, ymax: Math.max(...d.gh), unit: "°", s: [[d.st, "#4f8ff0", "scapula ST"], [d.gh, "#eafcfa", "GH"]] },
-    { y0: H / 2 + 14, h: H / 2 - 50, ymax: d.a, unit: "mm", s: [[d.rs, "#ffd24a", "sun r"], [d.rp, "#ffa94d", "planet r"]] },
+    { y0: H / 2 + 14, h: H / 2 - 64, ymax: d.a, unit: "mm", s: [[d.rs, "#ffd24a", "sun r"], [d.rp, "#ffa94d", "planet r"]] },
   ];
   ctx.font = "20px IBM Plex Mono, monospace";
+  // shade concave (hatched) and undercut (solid) elevation ranges in the radius plot
+  const rp = plots[1];
+  for (const [g, col] of [["sun", "255,210,74"], ["planet", "255,169,77"]]) {
+    for (const [a, b] of diag[g].undercutRanges) { ctx.fillStyle = "rgba(255,120,100,.2)"; ctx.fillRect(X(a), rp.y0, Math.max(2, X(b) - X(a)), rp.h); }
+    for (const [a, b] of diag[g].concaveRanges) {
+      ctx.fillStyle = `rgba(${col},.18)`; ctx.fillRect(X(a), rp.y0, Math.max(2, X(b) - X(a)), rp.h);
+      ctx.save(); ctx.beginPath(); ctx.rect(X(a), rp.y0, X(b) - X(a), rp.h); ctx.clip();
+      ctx.strokeStyle = `rgba(${col},.75)`; ctx.lineWidth = 1.5;
+      for (let x = X(a) - rp.h; x < X(b); x += 10) { ctx.beginPath(); ctx.moveTo(x, rp.y0 + rp.h); ctx.lineTo(x + rp.h, rp.y0); ctx.stroke(); }
+      ctx.restore();
+    }
+  }
   for (const p of plots) {
     const Y = (v) => p.y0 + p.h - (p.h * v) / p.ymax;
     ctx.strokeStyle = "rgba(234,252,250,.12)"; ctx.lineWidth = 1.5;
@@ -396,10 +411,30 @@ function chart() {
   ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 2; ctx.setLineDash([6, 6]);
   ctx.beginPath(); ctx.moveTo(x, 10); ctx.lineTo(x, H - 26); ctx.stroke(); ctx.setLineDash([]);
   ctx.fillStyle = "rgba(234,252,250,.55)"; ctx.fillText("arm elevation 0 → 180°", L0, H - 4);
+  ctx.font = "17px IBM Plex Mono, monospace";
+  ctx.fillStyle = "rgba(234,252,250,.75)"; ctx.fillText("▨ concave", W - 250, rp.y0 + rp.h + 20);
+  ctx.fillStyle = "rgba(255,140,120,.95)"; ctx.fillText("■ undercut", W - 130, rp.y0 + rp.h + 20);
 }
 
 // ---------- wiring ----------
 presetChips();
+const zMin = () => Math.max(1, +$("zMin").value || 17);
+$("suggestOut").textContent = "";
+$("suggest").addEventListener("click", () => {
+  $("suggestOut").textContent = "Searching…";
+  setTimeout(() => {
+    const synth = !csvSt, a = +$("dist").value, floor = +$("floor").value;
+    const rhythmFor = (f) => (synth ? synthetic(theta, +$("stMax").value, +$("setting").value, f) : csvSt);
+    const best = autoSuggest(theta, rhythmFor, { a, floor, module: +$("mod").value, zMin: zMin(), floors: synth ? undefined : [floor] });
+    const scope = synth ? "center distance 20–100 mm × early scapular rate 0.05–1.00" : "center distance 20–100 mm (rhythm from file, held fixed)";
+    if (!best) { $("suggestOut").textContent = `No warning-free design found over ${scope}.`; return; }
+    const changes = [best.a !== a && `center distance ${a} → ${best.a} mm`, synth && best.floor !== floor && `early scapular rate ${floor.toFixed(2)} → ${best.floor.toFixed(2)}`].filter(Boolean);
+    const note = synth && best.floor >= 1 ? " Note: rate 1.00 removes the setting phase entirely (constant ratio, circular gears)." : "";
+    $("suggestOut").innerHTML = `Smallest change that clears all warnings (searched ${scope}): ${changes.join(", ") || "none needed"}.${note} <button class="chip" id="applySuggest">Apply</button>`;
+    $("applySuggest").onclick = () => { $("dist").value = best.a; if (synth) $("floor").value = best.floor; recompute(); };
+  }, 20);
+});
+$("zMin").addEventListener("input", recompute);
 for (const id of ["stMax", "setting", "floor", "size", "planeAng", "dist", "mod"]) $(id).addEventListener("input", () => {
   if (["stMax", "setting", "floor", "size"].includes(id)) {
     document.querySelectorAll("#presets .chip").forEach((b) => b.setAttribute("aria-pressed", "false"));

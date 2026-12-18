@@ -44,9 +44,93 @@ function arcLength(r, ang) {
   return L;
 }
 
-function concaveFraction(r, ang) {
-  const d1 = gradient(r, ang), d2 = gradient(d1, ang);
-  return r.filter((rk, k) => rk * rk + 2 * d1[k] ** 2 - rk * d2[k] < 0).length / r.length;
+// Signed curvature of a polar curve r(ang); negative = concave. Derivatives are taken on the uniform
+// theta grid and chained (d/dang = d/dtheta / (dang/dtheta)) so this matches synchro.py exactly.
+export function curvature(r, ang, theta) {
+  const dAng = gradient(ang, theta);
+  const d1 = gradient(r, theta).map((x, k) => x / dAng[k]);
+  const d2 = gradient(d1, theta).map((x, k) => x / dAng[k]);
+  return r.map((rk, k) => (rk * rk + 2 * d1[k] ** 2 - rk * d2[k]) / (rk * rk + d1[k] ** 2) ** 1.5);
+}
+
+// Contiguous runs of true as [[thetaStart, thetaEnd], ...] in degrees.
+export function ranges(mask, theta) {
+  const out = [];
+  let start = null;
+  mask.forEach((m, k) => {
+    if (m && start === null) start = k;
+    if (start !== null && (!m || k === mask.length - 1)) {
+      out.push([theta[start], theta[m ? k : k - 1]]);
+      start = null;
+    }
+  });
+  return out;
+}
+
+// Share of the curve's arc length where mask is true (each segment weighted by its two endpoints).
+export function arcFraction(mask, r, ang) {
+  let on = 0, all = 0;
+  for (let k = 1; k < r.length; k++) {
+    const ds = Math.hypot(r[k] - r[k - 1], ((r[k] + r[k - 1]) / 2) * Math.abs(ang[k] - ang[k - 1]));
+    on += (ds * (+mask[k] + +mask[k - 1])) / 2;
+    all += ds;
+  }
+  return on / all;
+}
+
+// Per-gear concavity and undercut diagnostics (mirrors synchro.py diagnostics()).
+// zEq(theta) = 2*rho/module: local equivalent tooth number from the pitch-curve radius of curvature rho
+// (for a circle it equals the tooth count). Undercut risk where zEq < zMin; zMin is an assumption
+// (17 for a 20 deg full-depth standard rack). Both active sectors roll the same arc length, so both carry
+// arc / (pi * module) teeth.
+export function diagnostics(d, module, zMin = 17) {
+  const out = {};
+  for (const [name, r, ang] of [["sun", d.rs, d.u], ["planet", d.rp, d.v]]) {
+    const k = curvature(r, ang, d.theta);
+    const zEq = k.map((x) => (x > 0 ? 2 / (x * module) : Infinity));
+    const finite = zEq.filter(Number.isFinite);
+    out[name] = {
+      teeth: d.arc / (Math.PI * module),
+      concaveFrac: arcFraction(k.map((x) => x < 0), r, ang),
+      concaveRanges: ranges(k.map((x) => x < 0), d.theta),
+      zEqMin: finite.length ? Math.min(...finite) : null,
+      undercutRanges: ranges(zEq.map((z) => z < zMin), d.theta),
+      zEq,
+    };
+  }
+  return out;
+}
+
+export const fmtRanges = (rs) => rs.map(([a, b]) => (a === b ? `${a.toFixed(0)}°` : `${a.toFixed(0)}–${b.toFixed(0)}°`)).join(", ");
+
+export function warnings(diag, zMin) {
+  const w = [];
+  for (const name of ["sun", "planet"]) {
+    const g = diag[name], N = name[0].toUpperCase() + name.slice(1);
+    if (g.concaveRanges.length) w.push(`${N}: concave over ${(100 * g.concaveFrac).toFixed(0)}% of arc, at elevation ${fmtRanges(g.concaveRanges)}. Check tooth interference in CAD.`);
+    if (g.undercutRanges.length) w.push(`${N}: undercut risk, z_eq min ${g.zEqMin.toFixed(1)} < ${zMin} (assumed minimum), at elevation ${fmtRanges(g.undercutRanges)}.`);
+  }
+  return w;
+}
+
+// Sweep center distance (and the early scapular rate when the rhythm is synthetic) for the design closest to
+// the current one with no warnings. rhythmFor(floor) returns ST on the grid; pass floors = [current] to hold it.
+export function autoSuggest(theta, rhythmFor, { a, floor, module, zMin, floors, aGrid }) {
+  aGrid ??= Array.from({ length: 41 }, (_, k) => 20 + 2 * k);
+  floors ??= Array.from({ length: 39 }, (_, k) => +(0.05 + 0.025 * k).toFixed(3));
+  let best = null;
+  for (const f of floors) {
+    let st;
+    try { st = rhythmFor(f); } catch { continue; }
+    for (const ac of aGrid) {
+      let dd;
+      try { dd = design(theta, st, ac); } catch { continue; }
+      if (warnings(diagnostics(dd, module, zMin), zMin).length) continue;
+      const score = Math.abs(ac - a) / 80 + Math.abs(f - floor) / 0.95;
+      if (!best || score < best.score) best = { a: ac, floor: f, score };
+    }
+  }
+  return best;
 }
 
 export function design(theta, st, a, minRadius = 3) {
@@ -62,7 +146,7 @@ export function design(theta, st, a, minRadius = 3) {
   const Ls = arcLength(rs, u), Lp = arcLength(rp, v);
   const err = Math.max(...Ls.map((L, k) => Math.abs(L - Lp[k]))) / Ls.at(-1);
   if (err > 1e-3) throw new Error(`pitch curves not conjugate (arc mismatch ${err.toExponential(1)})`);
-  return { theta, st, gh, i, rs, rp, u, v, a, arc: Ls.at(-1), err, concaveSun: concaveFraction(rs, u), concavePlanet: concaveFraction(rp, v) };
+  return { theta, st, gh, i, rs, rp, u, v, a, arc: Ls.at(-1), err };
 }
 
 export function pitchCsv(r, ang) {
