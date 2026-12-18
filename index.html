@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SynchroShoulder · Kinematic Lab</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <script type="module" crossorigin src="./assets/index-DFB_St0W.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-BusvF9u-.css">
+</head>
+<body>
+<canvas id="scene" aria-label="3D shoulder model. Drag to spin, scroll to zoom."></canvas>
+<div class="grain" aria-hidden="true"></div>
+
+<header class="brand reveal" style="--d:0">
+  <div class="mark" aria-hidden="true"></div>
+  <div>
+    <h1>SynchroShoulder</h1>
+    <p>Kinematic lab · planetary noncircular transmission</p>
+  </div>
+</header>
+
+<aside class="panel left reveal" style="--d:1" aria-label="Subject">
+  <div class="panel-head">
+    <h2>Subject</h2>
+    <button id="shuffle" class="chip accent" title="Generate a random shoulder">⟳ Shuffle</button>
+  </div>
+  <div id="presets" class="chips" role="group" aria-label="Shoulder presets"></div>
+  <p id="subjectNote" class="note"></p>
+
+  <label for="size">Body scale <output id="sizeV"></output></label>
+  <input id="size" type="range" min="0.8" max="1.2" step="0.01" value="1">
+
+  <h3>Scapulohumeral rhythm</h3>
+  <label for="stMax">Scapula at 180° <output id="stMaxV"></output></label>
+  <input id="stMax" type="range" min="35" max="80" step="1" value="60">
+  <label for="setting">Setting phase <output id="settingV"></output></label>
+  <input id="setting" type="range" min="0" max="60" step="1" value="30">
+  <label for="floor">Early scapular rate <output id="floorV"></output></label>
+  <input id="floor" type="range" min="0.05" max="1" step="0.01" value="0.35">
+  <label for="planeAng">Elevation plane <output id="planeAngV"></output></label>
+  <input id="planeAng" type="range" min="0" max="45" step="1" value="30">
+
+  <label class="file">Load rhythm CSV<input id="csv" type="file" accept=".csv,text/csv"></label>
+  <button id="synth" class="link" hidden>← back to synthetic rhythm</button>
+</aside>
+
+<aside class="panel right reveal" style="--d:2" aria-label="Transmission">
+  <h2>Transmission</h2>
+  <label for="dist">Center distance <output id="distV"></output></label>
+  <input id="dist" type="range" min="20" max="100" step="1" value="50">
+  <label for="mod">Module <output id="modV"></output></label>
+  <input id="mod" type="range" min="0.5" max="3" step="0.1" value="1.5">
+  <canvas id="chart" width="560" height="380" aria-label="Rhythm and pitch radius chart"></canvas>
+  <dl id="stats"></dl>
+  <div id="msg" role="status"></div>
+  <div class="row">
+    <button id="dlSun" class="chip">↓ sun_pitch.csv</button>
+    <button id="dlPlanet" class="chip">↓ planet_pitch.csv</button>
+  </div>
+</aside>
+
+<footer class="dock reveal" style="--d:3">
+  <button id="play" class="play" aria-label="Play">▶</button>
+  <div class="scrub">
+    <input id="elev" type="range" min="0" max="180" step="0.1" value="0" aria-label="Arm elevation">
+    <div class="ticks"><span>0°</span><span>90°</span><span>180°</span></div>
+  </div>
+  <div class="read"><span>Elevation</span><b id="rTheta">0.0°</b></div>
+  <div class="read"><span>Scapula · carrier</span><b id="rSt">0.0°</b></div>
+  <div class="read"><span>GH · planet</span><b id="rGh">0.0°</b></div>
+  <div class="read"><span>Ratio dGH/dST</span><b id="rI">—</b></div>
+  <div class="toggles">
+    <label class="tog"><input id="showGears" type="checkbox" checked> Gears</label>
+    <label class="tog"><input id="spin" type="checkbox"> Spin</label>
+    <label class="tog sl">Shatter <input id="explode" type="range" min="0" max="0.1" step="0.002" value="0.0"></label>
+    <div class="row tight"><button id="resetView" class="chip">Reset view</button><button id="gearView" class="chip">Gear view</button></div>
+  </div>
+</footer>
+
+<p class="hint reveal" style="--d:4">Drag to spin · scroll to zoom · right-drag to pan</p>
+</body>
+</html>
