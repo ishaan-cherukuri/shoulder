@@ -155,3 +155,13 @@ table.cmp td:first-child { font: 13px var(--display); color: var(--muted); }
 .verdicts .lose { color: var(--err); } .verdicts .win { color: #b8f5c8; }
 #calChart, #mcChart { width: 100%; height: auto; margin-top: 12px; border-radius: 8px; background: rgba(0,0,0,.14); }
 .chip:disabled { opacity: .4; cursor: not-allowed; }
+kbd { font: 500 10.5px var(--mono); padding: 0 4px; border: 1px solid var(--glass-line); border-radius: 4px; color: var(--ink); }
+.tog.sl input[type=number] { width: 54px; padding: 2px 4px; border-radius: 6px; border: 1px solid var(--glass-line); background: rgba(0,0,0,.2); color: var(--sun); font: 500 12px var(--mono); text-align: right; }
+.present-only { display: none; }
+/* Presentation mode (video): no control panels, only the 3D view, live readouts and the radius chart */
+body.present .panel.left, body.present .tabs, body.present #msg, body.present #tab-load, body.present #tab-cal,
+body.present .dock .toggles:not(.present-ctl), body.present .scrub, body.present .play, body.present .hint { display: none !important; }
+body.present #tab-trans { display: block !important; }
+body.present #tab-trans > :not(#chart):not(#citation) { display: none !important; }
+body.present .panel.right { align-self: end; padding: 12px; }
+body.present .present-only { display: inline; }

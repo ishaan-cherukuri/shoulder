@@ -586,8 +586,28 @@ $("showGears").addEventListener("change", (e) => {
 });
 let shatter = 0;
 $("explode").addEventListener("input", (e) => { shatter = +e.target.value; for (const s of shards) s.update(shatter); });
-$("resetView").addEventListener("click", () => { camera.position.copy(HOME.pos); controls.target.copy(HOME.target); });
+$("resetView").addEventListener("click", () => homeView());
+// ---------- presentation mode (?present=1, P to toggle, G to switch views, Esc to exit) ----------
+let presenting = false, inGearView = false;
+function setPresent(on) {
+  presenting = on;
+  $("present").checked = on;
+  document.body.classList.toggle("present", on);
+  if (on && !playing) $("play").click();
+  if (!on && playing) $("play").click();
+  requestAnimationFrame(resize);
+}
+$("present").addEventListener("change", (e) => setPresent(e.target.checked));
+function homeView() { camera.position.copy(HOME.pos); controls.target.copy(HOME.target); inGearView = false; }
+addEventListener("keydown", (e) => {
+  if (e.target.closest?.("input, select, textarea") || e.metaKey || e.ctrlKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k === "g") inGearView ? homeView() : gearView();
+  else if (k === "p") setPresent(!presenting);
+  else if (k === "escape" && presenting) setPresent(false);
+});
 function gearView() {
+  inGearView = true;
   const c = R.anchor.localToWorld(new THREE.Vector3(0, -0.1, GEAR_Z));
   controls.target.copy(c);
   camera.position.copy(c).add(new THREE.Vector3(0.8, 0.45, -2.1));
@@ -660,6 +680,7 @@ if (q.has("elev")) { $("elev").value = q.get("elev"); pose(); }
 if (q.has("shatter")) { $("explode").value = q.get("shatter"); shatter = +q.get("shatter"); }
 if (q.get("play") === "1") $("play").click();
 if (q.get("view") === "gears") gearView();
+if (q.get("present") === "1") setPresent(true);
 if (q.get("tab")) selectTab(`t-${q.get("tab")}`);
 if (q.get("tab") === "cal") { runCalibration(); if (q.get("mc") === "1") $("mcRun").click(); }
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -676,8 +697,9 @@ renderer.setAnimationLoop(() => {
     for (const s of shards) s.update(shatter + (1 - e) * 0.9);
   }
   if (playing && d) {
-    let t = +$("elev").value + dir * 50 * dt;
-    if (t >= 180 || t <= 0) { dir = -dir; t = THREE.MathUtils.clamp(t, 0, 180); }
+    let t = +$("elev").value + dir * Math.max(1, +$("speed").value || 50) * dt;
+    if (presenting) { dir = 1; if (t >= 180) t = 0; } // presentation: 0 → 180 on loop
+    else if (t >= 180 || t <= 0) { dir = -dir; t = THREE.MathUtils.clamp(t, 0, 180); }
     $("elev").value = t;
     pose();
   }

@@ -125,6 +125,11 @@
   <div class="read"><span>Scapula · carrier</span><b id="rSt">0.0°</b></div>
   <div class="read"><span>GH · planet</span><b id="rGh">0.0°</b></div>
   <div class="read"><span>Ratio dGH/dST</span><b id="rI">—</b></div>
+  <div class="toggles present-ctl">
+    <label class="tog keep"><input id="present" type="checkbox"> Presentation <kbd>P</kbd></label>
+    <label class="tog keep sl" for="speed">Speed <input id="speed" type="number" min="5" max="360" step="5" value="50"> °/s</label>
+    <span class="keep hint-sm present-only"><kbd>G</kbd> gear / skeleton view · <kbd>Esc</kbd> exit</span>
+  </div>
   <div class="toggles">
     <label class="tog"><input id="showGears" type="checkbox" checked> Gears</label>
     <label class="tog"><input id="spin" type="checkbox"> Spin</label>
@@ -133,7 +138,7 @@
   </div>
 </footer>
 
-<p class="hint reveal" style="--d:4">Drag to spin · scroll to zoom · right-drag to pan</p>
+<p class="hint reveal" style="--d:4">Drag to spin · scroll to zoom · right-drag to pan · <kbd>G</kbd> gear view · <kbd>P</kbd> presentation</p>
 <script type="module" src="./main.js"></script>
 </body>
 </html>
